@@ -123,9 +123,8 @@ class ArcadiaBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         # The official Arcadia LumenIZE Android app only accepts scanned
         # devices whose BLE name contains "Arcadia".
         #
-        # Keep this check in addition to the manifest matcher so unrelated
-        # devices advertising generic FFF0/manufacturer data cannot create
-        # false Arcadia discovery flows.
+        # Keep this check in addition to the manifest matcher to reject
+        # unrelated devices if discovery is initiated by another source.
         device_name = discovery_info.name or ""
         if "arcadia" not in device_name.lower():
             return self.async_abort(reason="not_arcadia_device")

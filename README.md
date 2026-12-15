@@ -42,7 +42,7 @@ This integration adds local Bluetooth support for Arcadia / Lumenize LED bar dev
 
 ### Bluetooth Auto-discovery
 
-If Home Assistant discovers your Arcadia / Lumenize BLE LED bar, it can be added directly from the discovery flow.
+If Home Assistant discovers your Arcadia / Lumenize BLE LED bar, it can be added directly from the discovery flow. Discovery matches connectable devices advertising a name starting with `Arcadia` and manufacturer ID `20808`; it does not depend on advertised service UUIDs or a manufacturer data prefix.
 
 ### Manual setup
 
