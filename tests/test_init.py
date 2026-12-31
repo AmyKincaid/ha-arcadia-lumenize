@@ -15,12 +15,16 @@ class FakeDevice:
         connection_mode,
         status_polling,
         status_poll_interval,
+        password,
+        lamp_type,
     ):
         self.hass = hass
         self.address = address
         self.connection_mode = connection_mode
         self.status_polling = status_polling
         self.status_poll_interval = status_poll_interval
+        self.password = password
+        self.lamp_type = lamp_type
         self.started = False
         self.stopped = False
 
@@ -206,3 +210,42 @@ async def test_setup_ignores_polling_options_in_persistent_mode(monkeypatch):
     device = hass.data[const_module.DOMAIN][entry.entry_id]
     assert device.status_polling is False
     assert device.status_poll_interval == const_module.DEFAULT_STATUS_POLL_INTERVAL
+
+
+@pytest.mark.asyncio
+async def test_setup_passes_password(monkeypatch):
+    monkeypatch.setattr(init_module, "ArcadiaBleDevice", FakeDevice)
+    hass = FakeHass()
+    entry = FakeEntry()
+    await init_module.async_setup_entry(hass, entry)
+    assert hass.data[const_module.DOMAIN][entry.entry_id].password == "1234"
+    entry.options[const_module.CONF_PASSWORD] = "5829"
+    await init_module.async_setup_entry(hass, entry)
+    assert hass.data[const_module.DOMAIN][entry.entry_id].password == "5829"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stored,expected", [(None, "led_bar"), ("pro_t5", "pro_t5"), ("other", "led_bar")]
+)
+async def test_setup_passes_lamp_type(monkeypatch, stored, expected):
+    monkeypatch.setattr(init_module, "ArcadiaBleDevice", FakeDevice)
+    hass = FakeHass()
+    entry = FakeEntry()
+    entry.options[const_module.CONF_LAMP_TYPE] = stored
+    await init_module.async_setup_entry(hass, entry)
+    assert hass.data[const_module.DOMAIN][entry.entry_id].lamp_type == expected
+
+
+@pytest.mark.parametrize(
+    "name,expected",
+    [
+        ("Arcadia1", "led_bar"),
+        ("Arcadia2", "pro_t5"),
+        ("arcadia2 ", "pro_t5"),
+        ("Arcadia3", "led_bar"),
+        (None, "led_bar"),
+    ],
+)
+def test_lamp_type_from_broadcast_name(name, expected):
+    assert const_module.lamp_type_from_broadcast_name(name) == expected

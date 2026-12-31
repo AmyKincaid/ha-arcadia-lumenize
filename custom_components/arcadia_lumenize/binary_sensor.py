@@ -1,4 +1,4 @@
-"""Diagnostic binary sensors for Arcadia / Lumenize BLE."""
+"""Diagnostic binary sensors for Arcadia / LumenIZE BLE."""
 
 from __future__ import annotations
 
@@ -47,8 +47,8 @@ class _ArcadiaDiagnosticBinarySensor(BinarySensorEntity):
             identifiers={(DOMAIN, self._device.address)},
             connections={(CONNECTION_BLUETOOTH, self._device.address)},
             name=self._device_name,
-            manufacturer="Arcadia / Lumenize",
-            model="BLE LED Bar",
+            manufacturer="Arcadia / LumenIZE",
+            model=self._device.model,
         )
 
     async def async_added_to_hass(self) -> None:

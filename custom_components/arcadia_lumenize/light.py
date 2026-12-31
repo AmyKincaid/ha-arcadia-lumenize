@@ -1,4 +1,4 @@
-"""Arcadia / Lumenize BLE LED Bar – light platform."""
+"""Arcadia / LumenIZE BLE LED Bar – light platform."""
 from __future__ import annotations
 
 import logging
@@ -66,8 +66,8 @@ class ArcadiaBLELight(RestoreEntity, LightEntity):
             identifiers={(DOMAIN, self._device.address)},
             connections={(CONNECTION_BLUETOOTH, self._device.address)},
             name=self._attr_name,
-            manufacturer="Arcadia / Lumenize",
-            model="BLE LED Bar",
+            manufacturer="Arcadia / LumenIZE",
+            model=self._device.model,
         )
 
     async def async_added_to_hass(self) -> None:
