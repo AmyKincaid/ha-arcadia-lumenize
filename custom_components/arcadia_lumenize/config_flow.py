@@ -1,4 +1,4 @@
-"""Config flow for Arcadia / Lumenize BLE LED Bar."""
+"""Config flow for Arcadia / LumenIZE BLE LED Bar."""
 
 from __future__ import annotations
 
@@ -11,19 +11,31 @@ from homeassistant.helpers import selector
 
 from .const import (
     CONF_CONNECTION_MODE,
+    CONF_LAMP_TYPE,
+    CONF_PASSWORD,
     CONF_STATUS_POLL_INTERVAL,
     CONF_STATUS_POLLING,
     CONNECTION_MODE_PERSISTENT,
     CONNECTION_MODE_TEMPORARY,
     DEFAULT_CONNECTION_MODE,
+    DEFAULT_PASSWORD,
+    LAMP_MODELS,
     MAX_STATUS_POLL_INTERVAL,
     MIN_STATUS_POLL_INTERVAL,
     DOMAIN,
+    lamp_type_from_broadcast_name,
     normalize_connection_mode,
+    normalize_lamp_type,
     normalize_status_poll_interval,
     normalize_status_polling,
 )
-from .protocol import normalize_mac
+from .protocol import normalize_mac, normalize_password
+
+# Product names are the same in every language, so they are set here directly.
+LAMP_TYPE_OPTIONS = [
+    selector.SelectOptionDict(value=value, label=label)
+    for value, label in LAMP_MODELS.items()
+]
 
 
 class ArcadiaBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -46,6 +58,8 @@ class ArcadiaBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         current_mode: str = DEFAULT_CONNECTION_MODE,
         current_status_polling: bool | None = None,
         current_status_poll_interval: int | None = None,
+        current_password: str = DEFAULT_PASSWORD,
+        current_lamp_type: str | None = None,
     ) -> vol.Schema:
         """Build schema for initial connection and polling options."""
         normalized_mode = normalize_connection_mode(current_mode)
@@ -61,6 +75,22 @@ class ArcadiaBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return vol.Schema(
             {
+                vol.Required(
+                    CONF_LAMP_TYPE,
+                    default=normalize_lamp_type(current_lamp_type),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=LAMP_TYPE_OPTIONS,
+                    )
+                ),
+                vol.Required(
+                    CONF_PASSWORD,
+                    default=current_password,
+                ): selector.TextSelector(
+                    selector.TextSelectorConfig(
+                        type=selector.TextSelectorType.PASSWORD,
+                    )
+                ),
                 vol.Required(
                     CONF_CONNECTION_MODE,
                     default=normalized_mode,
@@ -108,6 +138,10 @@ class ArcadiaBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
         return {
+            CONF_LAMP_TYPE: normalize_lamp_type(user_input.get(CONF_LAMP_TYPE)),
+            CONF_PASSWORD: normalize_password(
+                user_input.get(CONF_PASSWORD, DEFAULT_PASSWORD)
+            ),
             CONF_CONNECTION_MODE: normalized_mode,
             CONF_STATUS_POLLING: status_polling,
             CONF_STATUS_POLL_INTERVAL: status_poll_interval,
@@ -140,8 +174,15 @@ class ArcadiaBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> FlowResult:
         """Confirm a discovered Arcadia device."""
         assert self._discovery_info is not None
+        errors: dict[str, str] = {}
 
         if user_input is not None:
+            try:
+                normalize_password(user_input.get(CONF_PASSWORD, DEFAULT_PASSWORD))
+            except ValueError:
+                errors[CONF_PASSWORD] = "invalid_password"
+
+        if user_input is not None and not errors:
             name = (
                 user_input.get("name")
                 or self._discovery_info.name
@@ -157,17 +198,30 @@ class ArcadiaBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 options=options,
             )
 
-        options_schema = self._build_initial_options_schema()
+        previous = user_input or {}
+        options_schema = self._build_initial_options_schema(
+            current_mode=previous.get(CONF_CONNECTION_MODE, DEFAULT_CONNECTION_MODE),
+            current_status_polling=previous.get(CONF_STATUS_POLLING),
+            current_status_poll_interval=previous.get(CONF_STATUS_POLL_INTERVAL),
+            current_password=previous.get(CONF_PASSWORD, DEFAULT_PASSWORD),
+            current_lamp_type=previous.get(
+                CONF_LAMP_TYPE,
+                lamp_type_from_broadcast_name(self._discovery_info.name),
+            ),
+        )
         return self.async_show_form(
             step_id="bluetooth_confirm",
             data_schema=options_schema.extend(
                 {
                     vol.Optional(
                         "name",
-                        default=self._discovery_info.name or "",
+                        default=previous.get(
+                            "name", self._discovery_info.name or ""
+                        ),
                     ): str
                 }
             ),
+            errors=errors,
             description_placeholders={
                 "address": self._discovery_info.address,
                 "min_interval": str(MIN_STATUS_POLL_INTERVAL),
@@ -186,7 +240,13 @@ class ArcadiaBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 address = normalize_mac(user_input["address"])
             except ValueError:
                 errors["address"] = "invalid_address"
-            else:
+
+            try:
+                normalize_password(user_input.get(CONF_PASSWORD, DEFAULT_PASSWORD))
+            except ValueError:
+                errors[CONF_PASSWORD] = "invalid_password"
+
+            if not errors:
                 await self.async_set_unique_id(address)
                 self._abort_if_unique_id_configured()
 
@@ -210,6 +270,11 @@ class ArcadiaBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             current_status_poll_interval=(user_input or {}).get(
                 CONF_STATUS_POLL_INTERVAL
             ),
+            current_lamp_type=(user_input or {}).get(CONF_LAMP_TYPE),
+            current_password=(user_input or {}).get(
+                CONF_PASSWORD,
+                DEFAULT_PASSWORD,
+            ),
         )
         return self.async_show_form(
             step_id="user",
@@ -223,7 +288,7 @@ class ArcadiaBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         "name",
                         default=(user_input or {}).get(
                             "name",
-                            "Lumenize Pro LED Bar",
+                            "Arcadia LumenIZE",
                         ),
                     ): str,
                 }
@@ -252,8 +317,21 @@ class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
                 DEFAULT_CONNECTION_MODE,
             )
         )
+        current_password = self._config_entry.options.get(
+            CONF_PASSWORD,
+            DEFAULT_PASSWORD,
+        )
+        errors: dict[str, str] = {}
 
         if user_input is not None:
+            try:
+                password = normalize_password(
+                    user_input.get(CONF_PASSWORD, current_password)
+                )
+            except ValueError:
+                errors[CONF_PASSWORD] = "invalid_password"
+
+        if user_input is not None and not errors:
             normalized_mode = normalize_connection_mode(
                 user_input.get(CONF_CONNECTION_MODE)
             )
@@ -286,23 +364,49 @@ class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
             return self.async_create_entry(
                 title="",
                 data={
+                    CONF_LAMP_TYPE: normalize_lamp_type(
+                        user_input.get(
+                            CONF_LAMP_TYPE,
+                            self._config_entry.options.get(CONF_LAMP_TYPE),
+                        )
+                    ),
+                    CONF_PASSWORD: password,
                     CONF_CONNECTION_MODE: normalized_mode,
                     CONF_STATUS_POLLING: status_polling,
                     CONF_STATUS_POLL_INTERVAL: status_poll_interval,
                 },
             )
 
+        # Keep what was typed when the form is shown again after an error.
+        shown = {**self._config_entry.options, **(user_input or {})}
+        current_mode = normalize_connection_mode(shown.get(CONF_CONNECTION_MODE))
         current_status_polling = normalize_status_polling(
-            self._config_entry.options.get(CONF_STATUS_POLLING),
+            shown.get(CONF_STATUS_POLLING),
             current_mode,
         )
         current_status_poll_interval = normalize_status_poll_interval(
-            self._config_entry.options.get(CONF_STATUS_POLL_INTERVAL),
+            shown.get(CONF_STATUS_POLL_INTERVAL),
             CONNECTION_MODE_TEMPORARY,
             True,
         )
 
         schema_fields: dict = {
+            vol.Required(
+                CONF_LAMP_TYPE,
+                default=normalize_lamp_type(shown.get(CONF_LAMP_TYPE)),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=LAMP_TYPE_OPTIONS,
+                )
+            ),
+            vol.Required(
+                CONF_PASSWORD,
+                default=shown.get(CONF_PASSWORD, DEFAULT_PASSWORD),
+            ): selector.TextSelector(
+                selector.TextSelectorConfig(
+                    type=selector.TextSelectorType.PASSWORD,
+                )
+            ),
             vol.Required(
                 CONF_CONNECTION_MODE,
                 default=current_mode,
@@ -335,6 +439,7 @@ class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(schema_fields),
+            errors=errors,
             description_placeholders={
                 "min_interval": str(MIN_STATUS_POLL_INTERVAL),
                 "max_interval": str(MAX_STATUS_POLL_INTERVAL),

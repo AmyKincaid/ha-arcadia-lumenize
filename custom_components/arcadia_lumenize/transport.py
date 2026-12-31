@@ -1,4 +1,4 @@
-"""Arcadia / Lumenize BLE transport management.
+"""Arcadia / LumenIZE BLE transport management.
 
 Connection strategy can be selected per config entry:
 - persistent: keep a long-lived BLE connection once initialized.
@@ -27,6 +27,7 @@ from homeassistant.core import HomeAssistant
 from .const import (
     CONNECTION_MODE_TEMPORARY,
     DEFAULT_CONNECTION_MODE,
+    DEFAULT_PASSWORD,
     normalize_connection_mode,
 )
 from .protocol import (
@@ -34,11 +35,13 @@ from .protocol import (
     NOTIFY_CHAR_UUID,
     STATUS_QUERY_PACKET,
     build_init_packet,
+    parse_login_response,
 )
 
 _LOGGER = logging.getLogger(__name__)
 
 WRITE_TIMEOUT = 10
+LOGIN_REPLY_TIMEOUT = 1.0
 MAX_WRITE_RETRIES = 3
 IDLE_DISCONNECT_DELAY = 60
 SLOT_RELEASE_DELAY = 3
@@ -62,6 +65,7 @@ class ArcadiaBleTransport:
         connected_callback: Callable[[], None] | None = None,
         health_callback: Callable[[], None] | None = None,
         connection_mode: str = DEFAULT_CONNECTION_MODE,
+        password: str = DEFAULT_PASSWORD,
     ) -> None:
         self.hass = hass
         self.address = address
@@ -75,6 +79,10 @@ class ArcadiaBleTransport:
         self._client: BleakClientWithServiceCache | None = None
         self._lock = asyncio.Lock()
         self._status_event = asyncio.Event()
+        self._init_packet = build_init_packet(password)
+        self._login_event = asyncio.Event()
+        self._login_accepted: bool | None = None
+        self._login_protected = False
         self._startup_task: asyncio.Task | None = None
         self._idle_task: asyncio.Task | None = None
         self._reconnect_task: asyncio.Task | None = None
@@ -177,6 +185,12 @@ class ArcadiaBleTransport:
                     "error",
                 )
                 _LOGGER.warning("[%s] BLE client not connected after preparation", self.address)
+                return False
+
+            if self._login_blocked:
+                self._record_password_rejected()
+                if self._temporary_mode:
+                    await self._disconnect_after_error(preserve_health_state=True)
                 return False
 
             for pkt in packets:
@@ -320,6 +334,8 @@ class ArcadiaBleTransport:
         self._last_connected_at = _utcnow()
         self._clear_error()
         self._set_health_state("connected", force_notify=True)
+        if self._login_accepted is False:
+            self._record_password_rejected()
         _LOGGER.info(
             "[%s] BLE connection initialized and ready (%s mode)",
             self.address,
@@ -380,12 +396,22 @@ class ArcadiaBleTransport:
             )
             raise
 
+        self._login_event.clear()
+        self._login_accepted = None
+        self._login_protected = False
         await client.write_gatt_char(
             CHAR_UUID,
-            build_init_packet(),
+            self._init_packet,
             response=False,
         )
-        await asyncio.sleep(0.2)
+        try:
+            await asyncio.wait_for(
+                self._login_event.wait(),
+                timeout=LOGIN_REPLY_TIMEOUT,
+            )
+        except asyncio.TimeoutError:
+            # Some lamps do not answer the login when protection is off.
+            _LOGGER.debug("[%s] No login reply from lamp", self.address)
         await self._poll_status(client)
 
         if self._connected_callback is not None:
@@ -683,6 +709,19 @@ class ArcadiaBleTransport:
         sender: Any,
         data: bytearray,
     ) -> None:
+        if data and data[0] == 0x05:
+            # Login replies echo the password, so never log or forward them.
+            login = parse_login_response(data)
+            if login is not None:
+                self._login_accepted, self._login_protected = login
+                _LOGGER.debug(
+                    "[%s] Login reply: accepted=%s, protection=%s",
+                    self.address,
+                    *login,
+                )
+                self._login_event.set()
+            return
+
         self._status_event.set()
         self._notification_callback(data)
 
@@ -782,6 +821,24 @@ class ArcadiaBleTransport:
                 self._intentional_disconnect_client_ids.discard,
                 client_id,
             )
+
+    @property
+    def _login_blocked(self) -> bool:
+        """Return True when a protected lamp refused the password."""
+        return self._login_accepted is False and self._login_protected
+
+    def _record_password_rejected(self) -> None:
+        self._set_error_details(
+            "password_rejected",
+            "The lamp rejected the password. Check it in the integration options",
+        )
+        _LOGGER.error(
+            "[%s] The lamp rejected the password. Check it in the integration options",
+            self.address,
+        )
+        if self._login_blocked:
+            self._health_state = "password_rejected"
+        self._notify_health_changed()
 
     def _clear_error(self) -> None:
         self._last_error_code = None

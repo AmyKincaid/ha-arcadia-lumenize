@@ -670,3 +670,57 @@ def test_stale_disconnect_callback_is_ignored():
     assert disconnect_called == []
     assert transport._client is current_client
     assert transport.last_disconnect_at is None
+
+
+class LoginClient(IoClient):
+    """Answer the login like a lamp, and status queries with a status frame."""
+
+    def __init__(self, reply):
+        super().__init__()
+        self.reply = reply
+
+    async def write_gatt_char(self, characteristic, packet, response=False):
+        await super().write_gatt_char(characteristic, packet, response)
+        callback = self.notifications[0][1]
+        if packet[0] == 0x05 and self.reply is not None:
+            accepted, protected = self.reply
+            callback(None, bytearray(
+                [0x05, 0xF0, accepted, *packet[3:7], protected] + [0] * 8))
+        elif packet[:2] == bytes([0x02, 0x0F]):
+            callback(None, bytearray([0x02, 0xF0, 0, 50, 2] + [0] * 11))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reply,write_ok,error",
+    [
+        ((1, 1), True, None),
+        ((0, 1), False, "password_rejected"),
+        ((0, 0), True, None),
+        (None, True, None),
+    ],
+)
+async def test_login_reply(monkeypatch, caplog, reply, write_ok, error):
+    caplog.set_level("DEBUG")
+    received = []
+    transport = ArcadiaBleTransport(
+        FakeHass(),
+        "AA:BB:CC:11:22:33",
+        notification_callback=received.append,
+        disconnect_callback=lambda: None,
+        password="5829",
+    )
+    client = LoginClient(reply)
+
+    async def connect(**kwargs):
+        return client
+
+    monkeypatch.setattr(transport, "_establish_connection", connect)
+    command = bytes([0x02, 0xF1] + [0] * 14)
+    assert await transport.async_write(command) is write_ok
+    assert client.writes[0][1][3:7] == bytes([5, 8, 2, 9])
+    assert (command in [w[1] for w in client.writes]) is write_ok
+    assert transport.last_error_code == error
+    assert transport.health_state == (error or "connected")
+    assert all(frame[0] == 0x02 for frame in received)
+    assert "05080209" not in caplog.text and "5829" not in caplog.text

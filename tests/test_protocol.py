@@ -54,3 +54,14 @@ def test_parse_status_notification_invalid():
     # brightness out of range
     data = bytearray([0x02, 0xF0, 0x00, 255] + [0x00] * 12)
     assert protocol.parse_status_notification(data) is None
+
+
+def test_login_packet_uses_password():
+    assert protocol.build_init_packet("5829").hex() == "05f00005080209" + "00" * 8 + "50"
+    assert protocol.build_init_packet().hex() == "05f00001020304" + "00" * 8 + "50"
+
+
+@pytest.mark.parametrize("bad", ["", "123", "12345", "12a4", "\u0661\u0662\u0663\u0664"])
+def test_invalid_password(bad):
+    with pytest.raises(ValueError):
+        protocol.normalize_password(bad)

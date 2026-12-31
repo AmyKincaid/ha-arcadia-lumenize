@@ -1,4 +1,4 @@
-"""Arcadia / Lumenize BLE LED Bar integration."""
+"""Arcadia / LumenIZE BLE LED Bar integration."""
 from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry
@@ -7,11 +7,15 @@ from homeassistant.core import HomeAssistant
 from .const import (
     CONNECTION_MODE_TEMPORARY,
     CONF_CONNECTION_MODE,
+    CONF_LAMP_TYPE,
+    CONF_PASSWORD,
     CONF_STATUS_POLL_INTERVAL,
     CONF_STATUS_POLLING,
     DEFAULT_CONNECTION_MODE,
+    DEFAULT_PASSWORD,
     DOMAIN,
     normalize_connection_mode,
+    normalize_lamp_type,
     normalize_status_poll_interval,
     normalize_status_polling,
 )
@@ -53,6 +57,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         connection_mode=connection_mode,
         status_polling=status_polling,
         status_poll_interval=status_poll_interval,
+        password=entry.options.get(CONF_PASSWORD, DEFAULT_PASSWORD),
+        lamp_type=normalize_lamp_type(entry.options.get(CONF_LAMP_TYPE)),
     )
     hass.data[DOMAIN][entry.entry_id] = device
     await device.async_start()

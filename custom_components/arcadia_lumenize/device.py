@@ -1,4 +1,4 @@
-"""Arcadia / Lumenize BLE LED Bar device management."""
+"""Arcadia / LumenIZE BLE LED Bar device management."""
 
 from __future__ import annotations
 
@@ -14,11 +14,16 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from .const import (
     CONNECTION_MODE_TEMPORARY,
     DEFAULT_CONNECTION_MODE,
+    DEFAULT_LAMP_TYPE,
+    DEFAULT_PASSWORD,
     DEFAULT_STATUS_POLL_INTERVAL,
+    LAMP_MODELS,
     normalize_connection_mode,
 )
 from .protocol import (
+    DEFAULT_MANUAL_MODE,
     brightness_packet,
+    parse_status_mode,
     parse_status_notification,
 )
 from .transport import ArcadiaBleTransport
@@ -40,9 +45,12 @@ class ArcadiaBleDevice:
         connection_mode: str = DEFAULT_CONNECTION_MODE,
         status_polling: bool = True,
         status_poll_interval: int = DEFAULT_STATUS_POLL_INTERVAL,
+        password: str = DEFAULT_PASSWORD,
+        lamp_type: str = DEFAULT_LAMP_TYPE,
     ) -> None:
         self.hass = hass
         self.address = address
+        self.model = LAMP_MODELS[lamp_type]
         self._connection_mode = normalize_connection_mode(connection_mode)
         self._temporary_mode = self._connection_mode == CONNECTION_MODE_TEMPORARY
         self._status_polling = status_polling
@@ -59,6 +67,7 @@ class ArcadiaBleDevice:
 
         self._is_on = False
         self._lamp_brightness = 100
+        self._manual_mode = DEFAULT_MANUAL_MODE
 
         # Passive Bluetooth-manager diagnostics. The presence worker only reads
         # Home Assistant's existing Bluetooth cache every 30 seconds. It does
@@ -75,6 +84,7 @@ class ArcadiaBleDevice:
             self._handle_connected,
             self._notify_diagnostics_changed,
             connection_mode=self._connection_mode,
+            password=password,
         )
 
         self._status_poll_coordinator: DataUpdateCoordinator[bool] | None = None
@@ -221,7 +231,7 @@ class ArcadiaBleDevice:
 
     async def async_turn_on(self, brightness_pct: int) -> bool:
         success = await self._transport.async_write(
-            brightness_packet(brightness_pct)
+            brightness_packet(brightness_pct, self._manual_mode)
         )
 
         if success:
@@ -235,7 +245,9 @@ class ArcadiaBleDevice:
         return success
 
     async def async_turn_off(self) -> bool:
-        success = await self._transport.async_write(brightness_packet(0))
+        success = await self._transport.async_write(
+            brightness_packet(0, self._manual_mode)
+        )
 
         if success:
             self._is_on = False
@@ -295,6 +307,12 @@ class ArcadiaBleDevice:
                 data.hex(),
             )
             return
+
+        # Keep the lamp's own custom mode when it reports one. The built-in
+        # cycles (0 and 1) are not reused for manual control.
+        mode = parse_status_mode(data)
+        if mode is not None and mode >= DEFAULT_MANUAL_MODE:
+            self._manual_mode = mode
 
         self._lamp_brightness = raw_brightness
         self._available = True

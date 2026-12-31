@@ -22,6 +22,7 @@ class FakeTransport:
         connected_cb=None,
         health_cb=None,
         connection_mode=const_module.DEFAULT_CONNECTION_MODE,
+        password=const_module.DEFAULT_PASSWORD,
     ):
         self.hass = hass
         self.address = address
@@ -130,3 +131,16 @@ async def test_disconnect_keeps_temporary_mode_available(monkeypatch):
 
     dev._handle_disconnect()
     assert dev.available is True
+
+
+@pytest.mark.asyncio
+async def test_brightness_uses_safe_mode(monkeypatch):
+    monkeypatch.setattr(device_module, "ArcadiaBleTransport", FakeTransport)
+    dev = device_module.ArcadiaBleDevice(FakeHass(), "AA:BB:CC:11:22:33")
+    tr = dev._transport
+    for reported, expected in [(0, 2), (4, 4), (1, 4)]:
+        tr.simulate_notification(
+            bytearray([0x02, 0xF0, 0x01, 80, reported] + [0x00] * 11)
+        )
+        await dev.async_turn_on(60)
+        assert tr.writes[-1][:5] == bytes([0x02, 0xF1, 0x00, 60, expected])

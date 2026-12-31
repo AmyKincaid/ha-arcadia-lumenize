@@ -35,30 +35,35 @@
   "config": {
     "step": {
       "user": {
-        "title": "Arcadia / Lumenize BLE LED Bar",
+        "title": "Arcadia LumenIZE",
         "description": "Gib die Bluetooth-MAC-Adresse deiner Lampe ein (z. B. 2B:00:00:00:00:00) und wähle danach Verbindungs- und Polling-Einstellungen.",
         "data": {
+          "lamp_type": "Lampentyp",
           "address": "Bluetooth MAC-Adresse",
           "name": "Name der Lampe",
           "connection_mode": "BLE-Verbindungsmodus",
           "status_polling": "Status aktiv pollen (nur temporärer Modus)",
-          "status_poll_interval": "Polling-Intervall in Sekunden (nur temporärer Modus)"
+          "status_poll_interval": "Polling-Intervall in Sekunden (nur temporärer Modus)",
+          "password": "Passwort der Lampe (4 Ziffern)"
         }
       },
       "bluetooth_confirm": {
         "title": "Arcadia BLE Lampe gefunden",
         "description": "Gerät mit Adresse {address} wurde erkannt. Prüfe den Namen und wähle Verbindungs-/Polling-Einstellungen.",
         "data": {
+          "lamp_type": "Lampentyp",
           "name": "Name der Lampe",
           "connection_mode": "BLE-Verbindungsmodus",
           "status_polling": "Status aktiv pollen (nur temporärer Modus)",
-          "status_poll_interval": "Polling-Intervall in Sekunden (nur temporärer Modus)"
+          "status_poll_interval": "Polling-Intervall in Sekunden (nur temporärer Modus)",
+          "password": "Passwort der Lampe (4 Ziffern)"
         }
       }
     },
     "error": {
       "cannot_connect": "Verbindung zum Gerät fehlgeschlagen",
-      "invalid_address": "Ungültige MAC-Adresse – Format: AA:BB:CC:DD:EE:FF"
+      "invalid_address": "Ungültige MAC-Adresse – Format: AA:BB:CC:DD:EE:FF",
+      "invalid_password": "Das Passwort muss aus genau 4 Ziffern bestehen"
     },
     "abort": {
       "already_configured": "Dieses Gerät ist bereits konfiguriert",
@@ -69,14 +74,19 @@
   "options": {
     "step": {
       "init": {
-        "title": "Arcadia / Lumenize BLE",
+        "title": "Arcadia / LumenIZE BLE",
         "description": "Wähle Verbindungsmodus und Polling-Einstellungen. WICHTIG: Polling-Einstellungen haben nur im temporären Modus eine Wirkung. Intervall in Sekunden (gültig: {min_interval}-{max_interval}).",
         "data": {
+          "lamp_type": "Lampentyp",
           "connection_mode": "BLE-Verbindungsmodus",
           "status_polling": "Status aktiv pollen (nur temporärer Modus)",
-          "status_poll_interval": "Polling-Intervall in Sekunden ({min_interval}-{max_interval}, nur temporärer Modus)"
+          "status_poll_interval": "Polling-Intervall in Sekunden ({min_interval}-{max_interval}, nur temporärer Modus)",
+          "password": "Passwort der Lampe (4 Ziffern)"
         }
       }
+    },
+    "error": {
+      "invalid_password": "Das Passwort muss aus genau 4 Ziffern bestehen"
     }
   },
   "selector": {

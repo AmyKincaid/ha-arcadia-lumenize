@@ -1,12 +1,12 @@
-# Arcadia Lumenize
+# Arcadia LumenIZE
 
-Home Assistant custom component for Arcadia / Lumenize BLE LED bars.
+Home Assistant custom component for Arcadia / LumenIZE BLE LED bars.
 
-This integration adds local Bluetooth support for Arcadia / Lumenize LED bar devices as a Home Assistant `light` entity.
+This integration adds local Bluetooth support for Arcadia / LumenIZE LED bar devices as a Home Assistant `light` entity.
 
 ## Features
 
-- Connects to Arcadia / Lumenize BLE LED bars using Home Assistant Bluetooth
+- Connects to Arcadia / LumenIZE BLE LED bars using Home Assistant Bluetooth
 - Adds the device as a `light` entity
 - Supports brightness control
 - Auto-discovery via Bluetooth when the device is connectable
@@ -24,7 +24,7 @@ This integration adds local Bluetooth support for Arcadia / Lumenize LED bar dev
 
 1. Ensure HACS is installed in your Home Assistant instance.
 2. Add this repository to HACS as a custom repository if it is not already available.
-3. Install the `Arcadia Lumenize` integration from HACS under `Integrations`.
+3. Install the `Arcadia LumenIZE` integration from HACS under `Integrations`.
 4. Restart Home Assistant after installation.
 5. Add the integration from Settings > Devices & Services > Integrations.
 
@@ -35,18 +35,26 @@ This integration adds local Bluetooth support for Arcadia / Lumenize LED bar dev
 1. Copy the `custom_components/arcadia_lumenize` folder into your Home Assistant `config/custom_components/` directory.
 2. Restart Home Assistant.
 3. Open Home Assistant and go to Settings > Devices & Services > Integrations.
-4. Click `Add Integration` and search for `Arcadia Lumenize`.
+4. Click `Add Integration` and search for `Arcadia LumenIZE`.
 5. Follow the setup flow to add your BLE LED bar.
 
 ## Configuration
 
 ### Bluetooth Auto-discovery
 
-If Home Assistant discovers your Arcadia / Lumenize BLE LED bar, it can be added directly from the discovery flow. Discovery matches connectable devices advertising a name starting with `Arcadia` and manufacturer ID `20808`; it does not depend on advertised service UUIDs or a manufacturer data prefix.
+If Home Assistant discovers your Arcadia / LumenIZE BLE LED bar, it can be added directly from the discovery flow. Discovery matches connectable devices advertising a name starting with `Arcadia` and manufacturer ID `20808`; it does not depend on advertised service UUIDs or a manufacturer data prefix.
 
 ### Manual setup
 
 If the device is not discovered automatically, enter the Bluetooth MAC address manually during setup.
+
+### Lamp type
+
+Choose LumenIZE LED Bar or LumenIZE Pro T5 UVB during setup or later under Configure. For discovered lamps, the type is preselected from the Bluetooth name (`Arcadia1` for the LED Bar, `Arcadia2` for the Pro T5) and can be changed. This only sets the model shown in Home Assistant.
+
+### Lamp password
+
+Each lamp has its own four-digit password setting (default `1234`), available during setup and later under Settings > Devices & Services > Arcadia LumenIZE > Configure. It must match the password set in the LumenIZE app; this setting does not change the password on the lamp. If the lamp refuses it, the `BLE status` sensor shows `password_rejected`.
 
 ### Connection mode option
 
@@ -91,7 +99,7 @@ If this happens repeatedly while using `Persistent (always connected)`, switch t
 ## Supported Devices
 
 - Arcadia LumenIZE Jungle Dawn LED Bar
-- Arcadia LumenIZE Pro T5 LED Bar (untested)
+- Arcadia LumenIZE Pro T5
 
 ## Notes
 
