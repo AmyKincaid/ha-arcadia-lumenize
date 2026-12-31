@@ -45,6 +45,9 @@
           "status_polling": "Status aktiv pollen (nur temporärer Modus)",
           "status_poll_interval": "Polling-Intervall in Sekunden (nur temporärer Modus)",
           "password": "Passwort der Lampe (4 Ziffern)"
+        },
+        "data_description": {
+          "password": "Ändere dieses Feld nur, wenn du für deine Lampe ein eigenes Passwort vergeben hast. Nicht alle Lampen unterstützen eigene Passwörter; lasse ansonsten den Standardwert 1234 unverändert. Diese Einstellung ändert nicht das Passwort der Lampe."
         }
       },
       "bluetooth_confirm": {
@@ -57,6 +60,9 @@
           "status_polling": "Status aktiv pollen (nur temporärer Modus)",
           "status_poll_interval": "Polling-Intervall in Sekunden (nur temporärer Modus)",
           "password": "Passwort der Lampe (4 Ziffern)"
+        },
+        "data_description": {
+          "password": "Ändere dieses Feld nur, wenn du für deine Lampe ein eigenes Passwort vergeben hast. Nicht alle Lampen unterstützen eigene Passwörter; lasse ansonsten den Standardwert 1234 unverändert. Diese Einstellung ändert nicht das Passwort der Lampe."
         }
       }
     },
@@ -82,6 +88,9 @@
           "status_polling": "Status aktiv pollen (nur temporärer Modus)",
           "status_poll_interval": "Polling-Intervall in Sekunden ({min_interval}-{max_interval}, nur temporärer Modus)",
           "password": "Passwort der Lampe (4 Ziffern)"
+        },
+        "data_description": {
+          "password": "Ändere dieses Feld nur, wenn du für deine Lampe ein eigenes Passwort vergeben hast. Nicht alle Lampen unterstützen eigene Passwörter; lasse ansonsten den Standardwert 1234 unverändert. Diese Einstellung ändert nicht das Passwort der Lampe."
         }
       }
     },

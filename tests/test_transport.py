@@ -692,6 +692,42 @@ class LoginClient(IoClient):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    "reply,expected_error",
+    [
+        ((1, 1), None),
+        ((1, 0), None),
+        ((0, 1), "password_rejected"),
+        ((0, 0), None),
+    ],
+)
+async def test_login_diagnostics_immediately_after_connect(
+    monkeypatch, caplog, reply, expected_error
+):
+    transport = ArcadiaBleTransport(
+        FakeHass(),
+        "AA:BB:CC:11:22:33",
+        notification_callback=lambda data: None,
+        disconnect_callback=lambda: None,
+    )
+    client = LoginClient(reply)
+
+    async def connect(**kwargs):
+        return client
+
+    monkeypatch.setattr(transport, "_establish_connection", connect)
+    await transport._connect_and_init()
+
+    assert transport.connected is True
+    assert transport.last_error_code == expected_error
+    assert transport.health_state == (expected_error or "connected")
+    assert (transport.last_error_at is not None) is (expected_error is not None)
+    assert any(record.levelname == "ERROR" for record in caplog.records) is (
+        expected_error is not None
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     "reply,write_ok,error",
     [
         ((1, 1), True, None),

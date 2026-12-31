@@ -45,6 +45,9 @@
           "status_polling": "Actively poll status (temporary mode only)",
           "status_poll_interval": "Polling interval in seconds (temporary mode only)",
           "password": "Lamp password (4 digits)"
+        },
+        "data_description": {
+          "password": "Only change this if you have set a custom password on your lamp. Not all lamps support custom passwords; otherwise leave the default 1234. This setting does not change the lamp's password."
         }
       },
       "bluetooth_confirm": {
@@ -57,6 +60,9 @@
           "status_polling": "Actively poll status (temporary mode only)",
           "status_poll_interval": "Polling interval in seconds (temporary mode only)",
           "password": "Lamp password (4 digits)"
+        },
+        "data_description": {
+          "password": "Only change this if you have set a custom password on your lamp. Not all lamps support custom passwords; otherwise leave the default 1234. This setting does not change the lamp's password."
         }
       }
     },
@@ -82,6 +88,9 @@
           "status_polling": "Actively poll status (temporary mode only)",
           "status_poll_interval": "Polling interval in seconds ({min_interval}-{max_interval}, temporary mode only)",
           "password": "Lamp password (4 digits)"
+        },
+        "data_description": {
+          "password": "Only change this if you have set a custom password on your lamp. Not all lamps support custom passwords; otherwise leave the default 1234. This setting does not change the lamp's password."
         }
       }
     },

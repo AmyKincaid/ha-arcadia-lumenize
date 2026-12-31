@@ -334,7 +334,7 @@ class ArcadiaBleTransport:
         self._last_connected_at = _utcnow()
         self._clear_error()
         self._set_health_state("connected", force_notify=True)
-        if self._login_accepted is False:
+        if self._login_blocked:
             self._record_password_rejected()
         _LOGGER.info(
             "[%s] BLE connection initialized and ready (%s mode)",

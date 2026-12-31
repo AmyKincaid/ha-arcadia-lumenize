@@ -54,7 +54,7 @@ Choose LumenIZE LED Bar or LumenIZE Pro T5 UVB during setup or later under Confi
 
 ### Lamp password
 
-Each lamp has its own four-digit password setting (default `1234`), available during setup and later under Settings > Devices & Services > Arcadia LumenIZE > Configure. It must match the password set in the LumenIZE app; this setting does not change the password on the lamp. If the lamp refuses it, the `BLE status` sensor shows `password_rejected`.
+The four-digit lamp password setting is available during setup and later under Settings > Devices & Services > Arcadia LumenIZE > Configure. Not all lamps support custom passwords. Leave the default `1234` unchanged unless you have set a custom password for the lamp in the LumenIZE app. This setting must match the lamp's password; it does not change the password on the lamp. If a protected lamp refuses it, the `BLE status` sensor shows `password_rejected`.
 
 ### Connection mode option
 
