@@ -596,6 +596,9 @@ class ArcadiaBleTransport:
             await self._read_schedule(client, status.mode, background=True)
         except (ArcadiaError, BleakError, asyncio.TimeoutError) as exc:
             _LOGGER.debug("Could not read the running schedule: %r", exc)
+            self._schedules.pop(status.mode, None)
+            if self._last_status_frame is not None and not self._hold_status:
+                self._notification_callback(self._last_status_frame)
             return
         if self._last_status_frame is not None:
             self._notification_callback(self._last_status_frame)
