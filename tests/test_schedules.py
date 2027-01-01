@@ -408,6 +408,18 @@ async def test_choice_with_auto_on_runs_now(make):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("auto", [True, False])
+async def test_auto_waits_for_a_choice_in_progress(make, auto):
+    lamp = FakeLamp()
+    lamp.auto = auto
+    device, _ = await make(lamp)
+    await device.async_choose_schedule(3)
+    await asyncio.gather(device.async_choose_schedule(5), device.async_set_auto(True))
+    assert (lamp.auto, lamp.mode) == (True, 5)
+    assert device.schedule_mode == 5
+
+
+@pytest.mark.asyncio
 async def test_stored_choice(make):
     device, lamp = await make()
     assert device.schedule_mode == 2  # a guess from manual control
@@ -570,6 +582,31 @@ async def test_reload_during_a_write_still_restores_state(make):
     assert state(lamp) == (True, 33, 5)
     await device._transport.async_stop()
     assert await write == OLD
+    assert state(lamp) == (False, 40, 3)
+    assert not lamp.is_connected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("connection", ["persistent", "temporary"])
+async def test_reload_and_lost_link_during_a_write_still_restores_state(make, connection):
+    lamp = FakeLamp()
+    lamp.auto, lamp.level, lamp.mode = False, 40, 3
+    lamp.drop_link_after_schedule_write = True
+    device, _ = await make(lamp, connection_mode=connection)
+    write = asyncio.create_task(device.async_set_schedule(5, NEW))
+    while not lamp.sent(3, 0xF1):
+        await asyncio.sleep(0)
+    assert state(lamp) == (True, 33, 5) and not lamp.is_connected
+    # This one waits for the lock, and must not connect again after the stop.
+    late = asyncio.create_task(device.async_set_auto(True))
+    # Awaited directly, so the stop begins before the restore does.
+    await device._transport.async_stop()
+    with pytest.raises(errors.ArcadiaError) as error:
+        await write
+    assert error.value.translation_key == "schedule_not_confirmed"
+    with pytest.raises(errors.ArcadiaError) as error:
+        await late
+    assert error.value.translation_key == "lamp_unreachable"
     assert state(lamp) == (False, 40, 3)
     assert not lamp.is_connected
 

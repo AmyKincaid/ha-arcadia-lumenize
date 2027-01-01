@@ -70,24 +70,25 @@ LAMP_TYPE_OPTIONS = [
 
 
 # A list of points. Each one opens in a dialog with a time picker and a slider.
+# Home Assistant 2025.7 only accepts plain dictionaries as nested selectors.
 SCHEDULE_POINTS_SELECTOR = selector.ObjectSelector(
     selector.ObjectSelectorConfig(
         fields={
             "time": {
                 "required": True,
-                "selector": selector.TimeSelector(),
+                "selector": {"time": {}},
             },
             "percent": {
                 "required": True,
-                "selector": selector.NumberSelector(
-                    selector.NumberSelectorConfig(
-                        min=0,
-                        max=100,
-                        step=1,
-                        unit_of_measurement="%",
-                        mode=selector.NumberSelectorMode.SLIDER,
-                    )
-                ),
+                "selector": {
+                    "number": {
+                        "min": 0,
+                        "max": 100,
+                        "step": 1,
+                        "unit_of_measurement": "%",
+                        "mode": "slider",
+                    }
+                },
             },
         },
         multiple=True,

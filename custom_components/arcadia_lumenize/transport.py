@@ -448,9 +448,14 @@ class ArcadiaBleTransport:
                 self._schedule_reconnect()
         return False
 
-    async def _prepare_command(self) -> BleakClientWithServiceCache:
-        """Return a client that may be sent commands. The lock must be held."""
-        if self._stopping:
+    async def _prepare_command(
+        self, *, restoring: bool = False
+    ) -> BleakClientWithServiceCache:
+        """Return a client that may be sent commands. The lock must be held.
+
+        While the integration stops, only restoring the lamp may still connect.
+        """
+        if self._stopping and not restoring:
             raise ArcadiaError("lamp_unreachable")
         try:
             await self._ensure_connected()
@@ -504,10 +509,10 @@ class ArcadiaBleTransport:
             if delay:
                 await asyncio.sleep(delay)
             try:
-                # A stop waits for the lock, so an open connection still works.
+                # A stop waits for the lock, so this can still finish and reconnect.
                 client = self._client
                 if client is None or not client.is_connected:
-                    client = await self._prepare_command()
+                    client = await self._prepare_command(restoring=True)
                 if await self._apply_status(client, target):
                     return True
             except ArcadiaError as exc:

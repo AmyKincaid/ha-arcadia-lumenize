@@ -509,6 +509,12 @@ async def test_window_closed_during_password_change(hass, env):
     assert lamp.logged_in
     assert await hass.config_entries.async_unload(e.entry_id)
 
+def test_nested_selectors_are_plain():
+    # Home Assistant 2025.7 refuses selector objects here.
+    from custom_components.arcadia_lumenize.config_flow import SCHEDULE_POINTS_SELECTOR
+    fields=SCHEDULE_POINTS_SELECTOR.config["fields"]
+    assert set(fields)=={"time","percent"} and all(type(f["selector"]) is dict for f in fields.values())
+
 def test_action_description():
     from pathlib import Path
     from homeassistant.helpers.selector import validate_selector
