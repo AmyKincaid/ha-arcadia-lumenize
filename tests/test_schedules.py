@@ -746,6 +746,74 @@ async def test_state_that_cannot_be_restored_is_reported(make):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("connection", ["persistent", "temporary"])
+@pytest.mark.parametrize("status_after_write", [False, True])
+async def test_failed_restore_after_disconnect_invalidates_state(
+    make, monkeypatch, connection, status_after_write
+):
+    lamp = FakeLamp()
+    lamp.auto, lamp.level, lamp.mode = False, 40, 3
+    lamp.drop_link_after_schedule_write = True
+    device, _ = await make(lamp, connection_mode=connection)
+    assert (device.auto, device.is_on) == (False, True)
+
+    establish = device._transport._establish_connection
+
+    async def fail_after_write(**kwargs):
+        if lamp.sent(3, 0xF1):
+            raise RuntimeError("lamp out of range")
+        return await establish(**kwargs)
+
+    monkeypatch.setattr(device._transport, "_establish_connection", fail_after_write)
+    reply = lamp.reply
+    if not status_after_write:
+        def drop_post_write_status(data):
+            if lamp.sent(3, 0xF1) and data[:2] == [2, 0xF0]:
+                return
+            reply(data)
+
+        monkeypatch.setattr(lamp, "reply", drop_post_write_status)
+
+    with pytest.raises(errors.ArcadiaError) as error:
+        await device.async_set_schedule(5, NEW)
+    assert error.value.translation_key == "restore_failed"
+    assert (device.auto, device.is_on) == (None, None)
+    if connection == "temporary":
+        assert device.available
+
+    monkeypatch.setattr(device._transport, "_establish_connection", establish)
+    monkeypatch.setattr(lamp, "reply", reply)
+    await device.async_request_status_update()
+    assert (device.auto, device.schedule_mode) == (True, 5)
+    await device._transport.async_stop()
+
+
+@pytest.mark.asyncio
+async def test_failed_restore_without_new_status_invalidates_state(make, monkeypatch):
+    device, lamp = await make(connection_mode="temporary")
+    query = device._transport._query_status
+    reply = lamp.reply
+
+    async def fail_after_write(client):
+        if lamp.sent(3, 0xF1):
+            raise errors.ArcadiaError("no_status")
+        return await query(client)
+
+    def drop_post_write_status(data):
+        if lamp.sent(3, 0xF1) and data[:2] == [2, 0xF0]:
+            return
+        reply(data)
+
+    monkeypatch.setattr(device._transport, "_query_status", fail_after_write)
+    monkeypatch.setattr(lamp, "reply", drop_post_write_status)
+    with pytest.raises(errors.ArcadiaError) as error:
+        await device.async_set_schedule(5, NEW)
+    assert error.value.translation_key == "restore_failed"
+    assert device.available and (device.auto, device.is_on) == (None, None)
+    await device._transport.async_stop()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("eventually_restored", [False, True])
 async def test_restore_checks_manual_level_when_auto_stays_on(make, monkeypatch, eventually_restored):
     lamp = FakeLamp()

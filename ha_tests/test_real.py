@@ -158,6 +158,28 @@ async def test_auto_and_picker(hass, env):
     assert hass.states.get(sw).state=="off"
     assert await hass.config_entries.async_unload(e.entry_id)
 
+async def test_failed_restore_after_disconnect_shows_unknown(hass, env):
+    from custom_components.arcadia_lumenize.errors import ArcadiaError
+    from custom_components.arcadia_lumenize.protocol import SchedulePoint
+    e=await start(hass,connection_mode="temporary",status_polling=False); lamp=env[-1]
+    device=hass.data[D][e.entry_id]; sw,li=entity(hass,"switch"),entity(hass,"light")
+    assert hass.states.get(sw).state=="off" and hass.states.get(li).state=="on"
+    lamp.drop_link_after_schedule_write=True
+    establish=device._transport._establish_connection
+    async def fail_after_write(**kwargs):
+        if lamp.sent(3,0xF1):
+            raise RuntimeError("lamp out of range")
+        return await establish(**kwargs)
+    with patch.object(device._transport,"_establish_connection",fail_after_write), \
+         patch(T+".transport.RESTORE_DELAYS",(0,0)):
+        with pytest.raises(ArcadiaError) as error:
+            await device.async_set_schedule(5,[SchedulePoint(7,30,100),SchedulePoint(21,0,0)])
+    assert error.value.translation_key=="restore_failed"
+    assert hass.states.get(sw).state=="unknown" and hass.states.get(li).state=="unknown"
+    await device.async_request_status_update()
+    assert hass.states.get(sw).state=="on"
+    assert await hass.config_entries.async_unload(e.entry_id)
+
 async def test_light_follows_schedule_with_auto_on(hass, env):
     e=await start(hass); lamp=env[-1]; lamp.level=100; lamp.schedules[2]=[(0,0,0)]; lamp.schedules[3]=[(0,0,72)]
     sw,se,li=entity(hass,"switch"),entity(hass,"select"),entity(hass,"light")
@@ -364,6 +386,25 @@ async def test_copy_paste_and_clear(hass, env):
     assert f["step_id"]=="edit_schedule" and f["errors"]=={"base":"schedule_in_use"} and lamp.schedules[2]
     assert labels(f)[0]=="Custom Schedule 1 (2 steps)"
     assert dict(e.options)==options and len(env)==1
+    assert await hass.config_entries.async_unload(e.entry_id)
+
+async def test_paste_keeps_the_reviewed_copy_when_another_window_copies(hass, env):
+    e=await start(hass); lamp=env[-1]; o=hass.config_entries.options
+    lamp.schedules[4]=[(9,0,72)]; lamp.schedules[5]=[(10,0,90)]; lamp.schedules[3]=[]
+    first=await o.async_init(e.entry_id)
+    first=await o.async_configure(first["flow_id"],{"next_step_id":"edit_schedule"})
+    first=await o.async_configure(first["flow_id"],{"mode":"Custom Schedule 3"})
+    first=await o.async_configure(first["flow_id"],{"next_step_id":"copy_schedule"})
+    second=await o.async_init(e.entry_id)
+    second=await o.async_configure(second["flow_id"],{"next_step_id":"edit_schedule"})
+    second=await o.async_configure(second["flow_id"],{"mode":"Custom Schedule 2"})
+    second=await o.async_configure(second["flow_id"],{"next_step_id":"paste_schedule"})
+    assert second["description_placeholders"]["new_points"]==table("09:00 50%")
+    first=await o.async_configure(first["flow_id"],{"mode":"Custom Schedule 4"})
+    first=await o.async_configure(first["flow_id"],{"next_step_id":"copy_schedule"})
+    assert first["description_placeholders"]["copied"]=="Custom Schedule 4"
+    second=await o.async_configure(second["flow_id"],{"next_step_id":"write_copy"})
+    assert not second["errors"] and lamp.schedules[3]==[(9,0,72)]
     assert await hass.config_entries.async_unload(e.entry_id)
 
 async def test_one_unreadable_schedule(hass, env):

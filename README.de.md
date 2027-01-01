@@ -131,7 +131,7 @@ Gehe zu Einstellungen > Geräte & Dienste > Arcadia LumenIZE > Konfigurieren > Z
 Jeder Schritt besteht aus einer Uhrzeit und einer Helligkeit. Ein Zeitplan hat 1 bis 48 Schritte mit unterschiedlichen Uhrzeiten und wiederholt sich täglich. Die Lampe hat keine separaten Zeitpläne für einzelne Wochentage. Light Cycle 1 und 2 sind fest eingebaut und können weder gelesen noch bearbeitet werden.
 
 Das Speichern ersetzt den Zeitplan auf der Lampe. Die Integration liest ihn anschließend zur Kontrolle zurück und stellt Auto, Helligkeit und Modus wieder her, weil die Lampe beim Schreiben zu dem bearbeiteten Zeitplan wechselt. War die Lampe in einem eingebauten Zyklus unter manueller Steuerung, bleibt sie bei gleicher Helligkeit in `Custom Schedule 1`.
-Beim Wiederherstellen wird auch bei eingeschaltetem Auto die gespeicherte manuelle Helligkeit geprüft. Bestätigt die Lampe den wiederhergestellten Zustand nicht, wird ein Fehler angezeigt; prüfe dann die Lampe.
+Beim Wiederherstellen wird auch bei eingeschaltetem Auto die gespeicherte manuelle Helligkeit geprüft. Bestätigt die Lampe den wiederhergestellten Zustand nicht, wird ein Fehler angezeigt; prüfe dann die Lampe. Kann der aktuelle Zustand nicht ermittelt werden, zeigen Auto und das Licht bis zur nächsten Statusaktualisierung „unbekannt“ an.
 
 ### Zeitpläne kopieren und leeren
 

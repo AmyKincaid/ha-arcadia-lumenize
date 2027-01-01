@@ -415,6 +415,7 @@ class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
         self._config_entry = config_entry
         self._schedule_name = CUSTOM_MODE_NAMES[0]
         self._schedule_points: list[dict] = []
+        self._paste_points: list[SchedulePoint] | None = None
         # What the lamp returned for each custom mode while this form is open.
         self._stored: dict[str, list[SchedulePoint]] = {}
 
@@ -577,13 +578,18 @@ class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
         user_input: dict | None = None,
     ) -> FlowResult:
         """Ask before replacing the schedule with the copied one."""
-        copied_name, points = self._copied
+        copied = self._copied
+        assert copied is not None
+        copied_name, points = copied
+        self._paste_points = list(points)
         return await self._ask(
             "paste_schedule",
             ["write_copy"],
             {
                 "copied": copied_name,
-                "new_points": _points_table(points, "", self._device.lamp_type),
+                "new_points": _points_table(
+                    self._paste_points, "", self._device.lamp_type
+                ),
             },
         )
 
@@ -592,7 +598,8 @@ class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
         user_input: dict | None = None,
     ) -> FlowResult:
         """Replace the schedule with the copied one."""
-        _, points = self._copied
+        points = self._paste_points
+        assert points is not None
         return await self._write_and_list(
             lambda mode: self._device.async_set_schedule(mode, points), points
         )

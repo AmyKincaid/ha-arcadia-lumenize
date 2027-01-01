@@ -512,7 +512,14 @@ class ArcadiaBleDevice:
         if changed or present:
             self._notify_diagnostics_changed()
 
-    def _handle_notification(self, data: bytearray) -> None:
+    def _handle_notification(self, data: bytearray | None) -> None:
+        if data is None:
+            self._auto = None
+            self._is_on = None
+            self._reported_mode = None
+            self._notify_state_changed()
+            return
+
         _LOGGER.debug(
             "Notification from %s: %s",
             self.address,

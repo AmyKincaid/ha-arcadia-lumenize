@@ -95,7 +95,7 @@ class ArcadiaBleTransport:
         self,
         hass: HomeAssistant,
         address: str,
-        notification_callback: Callable[[bytearray], None],
+        notification_callback: Callable[[bytearray | None], None],
         disconnect_callback: Callable[[], None],
         connected_callback: Callable[[], None] | None = None,
         health_callback: Callable[[], None] | None = None,
@@ -311,6 +311,7 @@ class ArcadiaBleTransport:
                 restored = False
                 # Hide the temporary mode change from the entities.
                 self._hold_status = True
+                self._last_status_frame = None
                 try:
                     await self._send(client, packet)
                     await asyncio.sleep(SCHEDULE_SETTLE_DELAY)
@@ -330,6 +331,8 @@ class ArcadiaBleTransport:
                         self._hold_status = False
                         if self._last_status_frame is not None and self.connected:
                             self._notification_callback(self._last_status_frame)
+                        elif not restored:
+                            self._notification_callback(None)
                 if not restored:
                     raise ArcadiaError("restore_failed", previous=describe(previous))
                 if error is not None:
