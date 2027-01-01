@@ -30,6 +30,16 @@
       "ble_advertising": {
         "name": "BLE sichtbar"
       }
+    },
+    "select": {
+      "schedule": {
+        "name": "Zeitplan"
+      }
+    },
+    "switch": {
+      "auto": {
+        "name": "Auto"
+      }
     }
   },
   "config": {
@@ -81,6 +91,14 @@
     "step": {
       "init": {
         "title": "Arcadia / LumenIZE BLE",
+        "description": "Ändere die Verbindungseinstellungen oder bearbeite einen auf der Lampe gespeicherten Zeitplan.",
+        "menu_options": {
+          "settings": "Einstellungen",
+          "edit_schedule": "Zeitplan bearbeiten"
+        }
+      },
+      "settings": {
+        "title": "Arcadia / LumenIZE BLE",
         "description": "Wähle Verbindungsmodus und Polling-Einstellungen. WICHTIG: Polling-Einstellungen haben nur im temporären Modus eine Wirkung. Intervall in Sekunden (gültig: {min_interval}-{max_interval}).",
         "data": {
           "lamp_type": "Lampentyp",
@@ -92,10 +110,48 @@
         "data_description": {
           "password": "Ändere dieses Feld nur, wenn du für deine Lampe ein eigenes Passwort vergeben hast. Nicht alle Lampen unterstützen eigene Passwörter; lasse ansonsten den Standardwert 1234 unverändert. Diese Einstellung ändert nicht das Passwort der Lampe."
         }
+      },
+      "edit_schedule": {
+        "title": "Zeitplan bearbeiten",
+        "description": "Wähle einen Custom Mode. Sein Zeitplan wird von der Lampe gelesen, schließe daher zuerst die LumenIZE-App. Light Cycle 1 und 2 sind fest eingebaut und können nicht bearbeitet werden.",
+        "data": {
+          "mode": "Custom Mode"
+        }
+      },
+      "schedule_points": {
+        "title": "Zeitplan für {mode}",
+        "description": "Wähle einen Punkt, um Uhrzeit und Prozentwert zu ändern, oder füge Punkte hinzu und lösche sie. Ein Zeitplan hat 1 bis 48 Punkte und wiederholt sich täglich. Die Reihenfolge beim Hinzufügen ist egal. Der nächste Schritt zeigt die Punkte nach Uhrzeit sortiert. Es wird noch nichts an die Lampe gesendet.",
+        "data": {
+          "points": "Punkte"
+        },
+        "submit": "Prüfen"
+      },
+      "review_schedule": {
+        "title": "Zeitplan für {mode} prüfen",
+        "description": "Das sind die Punkte nach Uhrzeit sortiert. Beim Schreiben wird dieser Zeitplan auf der Lampe ersetzt. Wenn du hier etwas änderst, siehst du zuerst wieder die sortierte Liste.",
+        "data": {
+          "points": "Punkte"
+        },
+        "submit": "Auf die Lampe schreiben"
       }
     },
     "error": {
-      "invalid_password": "Das Passwort muss aus genau 4 Ziffern bestehen"
+      "invalid_password": "Das Passwort muss aus genau 4 Ziffern bestehen",
+      "schedule_empty": "Gib mindestens einen Punkt ein",
+      "schedule_too_many": "Ein Zeitplan kann höchstens {max} Punkte enthalten",
+      "schedule_bad_line": "Kein gültiger Zeitplanpunkt: {value}",
+      "schedule_bad_time": "Keine gültige Uhrzeit: {value}. Verwende HH:MM von 00:00 bis 23:59, in YAML in Anführungszeichen",
+      "schedule_duplicate_time": "Die Uhrzeit {value} kommt mehrfach vor",
+      "schedule_bad_percent": "Keine ganze Zahl von 0 bis 100: {value}",
+      "schedule_unknown_level": "Der Punkt um {value} hat einen Wert, der hier nicht in Prozent angezeigt werden kann. Verwende für diesen Zeitplan die Aktionen get_schedule und set_schedule",
+      "lamp_not_loaded": "Diese Lampe ist nicht eingerichtet oder nicht geladen",
+      "lamp_unreachable": "Keine Verbindung zur Lampe. Prüfe, ob sie Strom hat und die LumenIZE-App geschlossen ist",
+      "password_rejected": "Die Lampe hat das Passwort abgelehnt. Prüfe es in den Optionen der Integration",
+      "schedule_read_failed": "Die Lampe hat keinen vollständigen Zeitplan zurückgegeben",
+      "schedule_mismatch": "Die Lampe hat einen anderen Zeitplan zurückgegeben als gesendet wurde. Vorheriger Zeitplan: {previous}",
+      "schedule_not_confirmed": "Der neue Zeitplan konnte nicht bestätigt werden, auf der Lampe kann der alte oder der neue gespeichert sein. Vorheriger Zeitplan: {previous}",
+      "restore_failed": "Der Zeitplan wurde gesendet, aber Auto, Helligkeit und Modus konnten nicht wiederhergestellt werden. Prüfe die Lampe jetzt. Vorheriger Zeitplan: {previous}",
+      "no_status": "Die Lampe hat ihren Status nicht gemeldet"
     }
   },
   "selector": {
@@ -103,6 +159,106 @@
       "options": {
         "persistent": "Dauerhaft verbunden",
         "temporary": "Temporär verbinden (bei Befehl)"
+      }
+    },
+    "schedule_points": {
+      "fields": {
+        "time": {
+          "name": "Uhrzeit"
+        },
+        "percent": {
+          "name": "Helligkeit"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "schedule_empty": {
+      "message": "Gib mindestens einen Punkt ein"
+    },
+    "schedule_too_many": {
+      "message": "Ein Zeitplan kann höchstens {max} Punkte enthalten"
+    },
+    "schedule_bad_line": {
+      "message": "Kein gültiger Zeitplanpunkt: {value}"
+    },
+    "schedule_bad_time": {
+      "message": "Keine gültige Uhrzeit: {value}. Verwende HH:MM von 00:00 bis 23:59, in YAML in Anführungszeichen"
+    },
+    "schedule_duplicate_time": {
+      "message": "Die Uhrzeit {value} kommt mehrfach vor"
+    },
+    "schedule_bad_percent": {
+      "message": "Keine ganze Zahl von 0 bis 100: {value}"
+    },
+    "schedule_unknown_level": {
+      "message": "Der Punkt um {value} hat einen Wert, der hier nicht in Prozent angezeigt werden kann. Verwende für diesen Zeitplan die Aktionen get_schedule und set_schedule"
+    },
+    "lamp_not_loaded": {
+      "message": "Diese Lampe ist nicht eingerichtet oder nicht geladen"
+    },
+    "mode_unknown": {
+      "message": "Unbekannter Modus: {mode}"
+    },
+    "mode_not_editable": {
+      "message": "Light Cycle 1 und 2 sind fest eingebaut und können weder gelesen noch bearbeitet werden. Verwende einen Custom Mode"
+    },
+    "no_status": {
+      "message": "Die Lampe hat ihren Status nicht gemeldet"
+    },
+    "change_not_confirmed": {
+      "message": "Die Lampe hat die Änderung nicht bestätigt"
+    },
+    "lamp_unreachable": {
+      "message": "Keine Verbindung zur Lampe. Prüfe, ob sie Strom hat und die LumenIZE-App geschlossen ist"
+    },
+    "password_rejected": {
+      "message": "Die Lampe hat das Passwort abgelehnt. Prüfe es in den Optionen der Integration"
+    },
+    "schedule_read_failed": {
+      "message": "Die Lampe hat keinen vollständigen Zeitplan zurückgegeben"
+    },
+    "schedule_mismatch": {
+      "message": "Die Lampe hat einen anderen Zeitplan zurückgegeben als gesendet wurde. Vorheriger Zeitplan: {previous}"
+    },
+    "schedule_not_confirmed": {
+      "message": "Der neue Zeitplan konnte nicht bestätigt werden, auf der Lampe kann der alte oder der neue gespeichert sein. Vorheriger Zeitplan: {previous}"
+    },
+    "restore_failed": {
+      "message": "Der Zeitplan wurde gesendet, aber Auto, Helligkeit und Modus konnten nicht wiederhergestellt werden. Prüfe die Lampe jetzt. Vorheriger Zeitplan: {previous}"
+    }
+  },
+  "services": {
+    "get_schedule": {
+      "name": "Zeitplan lesen",
+      "description": "Liest den Zeitplan eines Custom Mode von der Lampe.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Lampe",
+          "description": "Die Lampe, die verwendet werden soll."
+        },
+        "mode": {
+          "name": "Custom Mode",
+          "description": "Der Custom Mode mit dem Zeitplan."
+        }
+      }
+    },
+    "set_schedule": {
+      "name": "Zeitplan schreiben",
+      "description": "Ersetzt den Zeitplan eines Custom Mode auf der Lampe. Die Antwort enthält die vorherigen Punkte als Sicherung.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Lampe",
+          "description": "Die Lampe, die verwendet werden soll."
+        },
+        "mode": {
+          "name": "Custom Mode",
+          "description": "Der Custom Mode mit dem Zeitplan."
+        },
+        "points": {
+          "name": "Punkte",
+          "description": "Eine Liste von 1 bis 48 Punkten, jeweils mit time (HH:MM) und percent (0-100)."
+        }
       }
     }
   }

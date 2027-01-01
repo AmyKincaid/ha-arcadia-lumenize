@@ -29,13 +29,55 @@ from .const import (
     normalize_status_poll_interval,
     normalize_status_polling,
 )
-from .protocol import normalize_mac, normalize_password
+from .device import ArcadiaBleDevice
+from .errors import ArcadiaError
+from .protocol import (
+    CUSTOM_MODE_NAMES,
+    ScheduleError,
+    mode_from_name,
+    normalize_mac,
+    normalize_password,
+    points_from_dicts,
+    points_to_form,
+)
+
+CONF_MODE = "mode"
+CONF_POINTS = "points"
 
 # Product names are the same in every language, so they are set here directly.
 LAMP_TYPE_OPTIONS = [
     selector.SelectOptionDict(value=value, label=label)
     for value, label in LAMP_MODELS.items()
 ]
+
+
+# A list of points. Each one opens in a dialog with a time picker and a slider.
+SCHEDULE_POINTS_SELECTOR = selector.ObjectSelector(
+    selector.ObjectSelectorConfig(
+        fields={
+            "time": {
+                "required": True,
+                "selector": selector.TimeSelector(),
+            },
+            "percent": {
+                "required": True,
+                "selector": selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0,
+                        max=100,
+                        step=1,
+                        unit_of_measurement="%",
+                        mode=selector.NumberSelectorMode.SLIDER,
+                    )
+                ),
+            },
+        },
+        multiple=True,
+        label_field="time",
+        description_field="percent",
+        translation_key="schedule_points",
+    )
+)
 
 
 class ArcadiaBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -301,13 +343,150 @@ class ArcadiaBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
 
+def _error_details(error: ArcadiaError | ScheduleError) -> tuple[str, dict[str, str]]:
+    """Return the translation key and placeholders for a form error."""
+    if isinstance(error, ScheduleError):
+        return error.key, error.placeholders
+    return error.translation_key, dict(error.translation_placeholders or {})
+
+
+def _sort_form_points(items: list[dict]) -> list[dict]:
+    """Check the points and sort them by time, keeping the entered percentages."""
+    points_from_dicts(items)
+    return sorted(items, key=lambda item: points_from_dicts([item])[0])
+
+
 class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
     """Handle Arcadia integration options."""
 
     def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
         self._config_entry = config_entry
+        self._schedule_name = CUSTOM_MODE_NAMES[0]
+        self._schedule_points: list[dict] = []
 
     async def async_step_init(
+        self,
+        user_input: dict | None = None,
+    ) -> FlowResult:
+        """Choose between the settings and the schedules on the lamp."""
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=["settings", "edit_schedule"],
+        )
+
+    @property
+    def _device(self) -> ArcadiaBleDevice:
+        device = self.hass.data.get(DOMAIN, {}).get(self._config_entry.entry_id)
+        if device is None:
+            raise ScheduleError("lamp_not_loaded")
+        return device
+
+    async def async_step_edit_schedule(
+        self,
+        user_input: dict | None = None,
+    ) -> FlowResult:
+        """Pick a custom mode and read its schedule from the lamp."""
+        errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
+
+        if user_input is not None:
+            self._schedule_name = user_input[CONF_MODE]
+            try:
+                self._schedule_points = points_to_form(
+                    await self._device.async_get_schedule(
+                        mode_from_name(self._schedule_name)
+                    )
+                )
+            except (ArcadiaError, ScheduleError) as exc:
+                errors["base"], placeholders = _error_details(exc)
+            else:
+                return await self.async_step_schedule_points()
+
+        return self.async_show_form(
+            step_id="edit_schedule",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_MODE,
+                        default=self._schedule_name,
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(options=list(CUSTOM_MODE_NAMES))
+                    ),
+                }
+            ),
+            errors=errors,
+            description_placeholders=placeholders,
+        )
+
+    async def async_step_schedule_points(
+        self,
+        user_input: dict | None = None,
+    ) -> FlowResult:
+        """Edit the points. Nothing is written to the lamp in this step."""
+        if user_input is None:
+            return self._show_points("schedule_points", self._schedule_points)
+
+        points = user_input.get(CONF_POINTS, [])
+        try:
+            self._schedule_points = _sort_form_points(points)
+        except ScheduleError as exc:
+            return self._show_points("schedule_points", points, exc)
+        return await self.async_step_review_schedule()
+
+    async def async_step_review_schedule(
+        self,
+        user_input: dict | None = None,
+    ) -> FlowResult:
+        """Show the points in time order and write them once they are confirmed."""
+        if user_input is None:
+            return self._show_points("review_schedule", self._schedule_points)
+
+        points = user_input.get(CONF_POINTS, [])
+        try:
+            points = _sort_form_points(points)
+            if points != self._schedule_points:
+                # Changed again, so show the new order before writing it.
+                self._schedule_points = points
+                return await self.async_step_review_schedule()
+            await self._device.async_set_schedule(
+                mode_from_name(self._schedule_name),
+                points_from_dicts(points),
+            )
+        except (ArcadiaError, ScheduleError) as exc:
+            return self._show_points("review_schedule", points, exc)
+
+        # The schedule lives on the lamp, so the options stay the same.
+        return self.async_create_entry(
+            title="",
+            data=dict(self._config_entry.options),
+        )
+
+    def _show_points(
+        self,
+        step_id: str,
+        points: list[dict],
+        error: ArcadiaError | ScheduleError | None = None,
+    ) -> FlowResult:
+        """Show the list of points, with an error if there is one."""
+        errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
+        if error is not None:
+            errors["base"], placeholders = _error_details(error)
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(
+                        CONF_POINTS,
+                        description={"suggested_value": points},
+                    ): SCHEDULE_POINTS_SELECTOR,
+                }
+            ),
+            errors=errors,
+            description_placeholders={"mode": self._schedule_name, **placeholders},
+        )
+
+    async def async_step_settings(
         self,
         user_input: dict | None = None,
     ) -> FlowResult:
@@ -437,7 +616,7 @@ class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
         }
 
         return self.async_show_form(
-            step_id="init",
+            step_id="settings",
             data_schema=vol.Schema(schema_fields),
             errors=errors,
             description_placeholders={

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
 
 from .const import (
     CONNECTION_MODE_TEMPORARY,
@@ -20,8 +22,17 @@ from .const import (
     normalize_status_polling,
 )
 from .device import ArcadiaBleDevice
+from .services import async_setup_services
 
-PLATFORMS = ["light", "sensor", "binary_sensor"]
+PLATFORMS = ["light", "sensor", "binary_sensor", "select", "switch"]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the schedule actions."""
+    async_setup_services(hass)
+    return True
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:

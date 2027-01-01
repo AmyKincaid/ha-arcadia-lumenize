@@ -10,6 +10,7 @@ from typing import Any, Callable
 from homeassistant.components import bluetooth
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONNECTION_MODE_TEMPORARY,
@@ -20,11 +21,16 @@ from .const import (
     LAMP_MODELS,
     normalize_connection_mode,
 )
+from .errors import ArcadiaError
 from .protocol import (
     DEFAULT_MANUAL_MODE,
+    LampStatus,
+    SchedulePoint,
     brightness_packet,
-    parse_status_mode,
-    parse_status_notification,
+    check_custom_mode,
+    level_to_percent,
+    parse_status,
+    percent_to_level,
 )
 from .transport import ArcadiaBleTransport
 
@@ -34,6 +40,19 @@ PRESENCE_REFRESH_INTERVAL = 30
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _describe_points(points: list[SchedulePoint]) -> str:
+    """Return a schedule as one line, for error messages."""
+    values = []
+    for point in points:
+        percent = level_to_percent(point.level)
+        values.append(
+            f"{point.time}=level {point.level}"
+            if percent is None
+            else f"{point.time}={percent}"
+        )
+    return ", ".join(values) or "-"
 
 
 class ArcadiaBleDevice:
@@ -65,9 +84,20 @@ class ArcadiaBleDevice:
         # In temporary mode, availability should not mirror current GATT link state.
         self._available = self._temporary_mode
 
-        self._is_on = False
+        # None while Auto runs a schedule that cannot be read.
+        self._is_on: bool | None = False
         self._lamp_brightness = 100
+        self._reported_level = 0
+        self._reported_mode: int | None = None
         self._manual_mode = DEFAULT_MANUAL_MODE
+
+        # Auto and the schedule stay unknown until the lamp reports them. The
+        # chosen schedule is kept during manual control, which may need to use
+        # another mode, so that turning Auto on goes back to it.
+        self._status_received = False
+        self._auto: bool | None = None
+        self._schedule_mode: int | None = None
+        self._schedule_mode_chosen = False
 
         # Passive Bluetooth-manager diagnostics. The presence worker only reads
         # Home Assistant's existing Bluetooth cache every 30 seconds. It does
@@ -85,6 +115,7 @@ class ArcadiaBleDevice:
             self._notify_diagnostics_changed,
             connection_mode=self._connection_mode,
             password=password,
+            clock=dt_util.now,
         )
 
         self._status_poll_coordinator: DataUpdateCoordinator[bool] | None = None
@@ -102,7 +133,7 @@ class ArcadiaBleDevice:
         return self._available
 
     @property
-    def is_on(self) -> bool:
+    def is_on(self) -> bool | None:
         return self._is_on
 
     @property
@@ -112,6 +143,20 @@ class ArcadiaBleDevice:
     @property
     def brightness_pct(self) -> int:
         return self._lamp_brightness
+
+    @property
+    def status_received(self) -> bool:
+        """Return True once the lamp itself has reported its state."""
+        return self._status_received
+
+    @property
+    def auto(self) -> bool | None:
+        return self._auto
+
+    @property
+    def schedule_mode(self) -> int | None:
+        """Return the mode that runs, or will run, when Auto is on."""
+        return self._schedule_mode
 
     @property
     def ble_connected(self) -> bool:
@@ -178,9 +223,17 @@ class ArcadiaBleDevice:
             self._diagnostic_callbacks.remove(callback_fn)
 
     def restore_state(self, is_on: bool, brightness: int | None) -> None:
+        if self._status_received:
+            return
         self._is_on = is_on
         if brightness is not None:
             self._lamp_brightness = max(1, round(brightness / 255 * 100))
+
+    def restore_schedule_mode(self, mode: int) -> None:
+        """Restore the chosen schedule unless a better source is known."""
+        if not self._schedule_mode_chosen:
+            self._schedule_mode = mode
+            self._schedule_mode_chosen = True
 
     async def async_start(self) -> None:
         self._stopping = False
@@ -229,6 +282,56 @@ class ArcadiaBleDevice:
             self._notify_state_changed()
         return success
 
+    async def async_set_auto(self, enabled: bool) -> None:
+        """Turn Auto on with the chosen schedule, or off at the current level.
+
+        The level in the status is no help here: with Auto on it is the last
+        manual level, often 100%. Without a known level the lamp is turned off
+        rather than possibly up.
+        """
+        chosen = self._schedule_mode if self._schedule_mode_chosen else None
+
+        def build(current: LampStatus) -> LampStatus:
+            if not enabled:
+                level = current.level
+                if current.auto:
+                    level = self._transport.scheduled_level(current.mode) or 0
+                return current._replace(
+                    auto=False, level=level, mode=self._manual_mode
+                )
+            mode = chosen if chosen is not None else current.mode
+            if mode is None:
+                raise ArcadiaError("no_status")
+            return current._replace(auto=True, mode=mode)
+
+        await self._transport.async_apply_status(build)
+
+    async def async_choose_schedule(self, mode: int) -> None:
+        """Run a schedule now when Auto is on, otherwise remember it for later."""
+
+        def build(current: LampStatus) -> LampStatus | None:
+            return current._replace(mode=mode) if current.auto else None
+
+        await self._transport.async_apply_status(build)
+        # While Auto is on, the status reply has already updated the mode.
+        self._schedule_mode = mode
+        self._schedule_mode_chosen = True
+        self._notify_state_changed()
+
+    async def async_get_schedule(self, mode: int) -> list[SchedulePoint]:
+        """Read the schedule of a custom mode from the lamp."""
+        check_custom_mode(mode)
+        return await self._transport.async_read_schedule(mode)
+
+    async def async_set_schedule(
+        self, mode: int, points: list[SchedulePoint]
+    ) -> list[SchedulePoint]:
+        """Replace the schedule of a custom mode and return the previous one."""
+        check_custom_mode(mode)
+        return await self._transport.async_write_schedule(
+            mode, points, _describe_points
+        )
+
     async def async_turn_on(self, brightness_pct: int) -> bool:
         success = await self._transport.async_write(
             brightness_packet(brightness_pct, self._manual_mode)
@@ -237,8 +340,7 @@ class ArcadiaBleDevice:
         if success:
             self._is_on = True
             self._lamp_brightness = brightness_pct
-            self._available = True
-            self._notify_state_changed()
+            await self._manual_control_sent()
         else:
             _LOGGER.error("Turn-on command failed for %s", self.address)
 
@@ -251,20 +353,63 @@ class ArcadiaBleDevice:
 
         if success:
             self._is_on = False
-            self._available = True
-            self._notify_state_changed()
+            await self._manual_control_sent()
         else:
             _LOGGER.error("Turn-off command failed for %s", self.address)
 
         return success
+
+    async def _manual_control_sent(self) -> None:
+        """Brightness commands also end Auto. Ask the lamp to confirm that."""
+        was_auto = self._auto
+        self._auto = False if was_auto is not None else None
+        self._available = True
+        self._notify_state_changed()
+        if was_auto:
+            await self._transport.async_poll_status()
 
     async def _presence_worker(self) -> None:
         try:
             while not self._stopping:
                 await asyncio.sleep(PRESENCE_REFRESH_INTERVAL)
                 self._refresh_passive_presence()
+                self._follow_schedule()
+                try:
+                    await self._refresh_connected_lamp()
+                except Exception as exc:  # noqa: BLE001
+                    _LOGGER.debug("Regular lamp update failed: %s", exc)
         except asyncio.CancelledError:
             return
+
+    def _update_level(self) -> None:
+        """Set on/off and level from the schedule with Auto on, or the status."""
+        level: int | None = self._reported_level
+        if self._auto:
+            level = self._transport.scheduled_level(self._reported_mode)
+        self._is_on = None if level is None else level > 0
+        # Keep the last level that was not 0, so turning on does not jump to 100%.
+        if level:
+            self._lamp_brightness = level
+        elif self._auto and level == 0:
+            # A fade ends near 0. Do not turn on below the app's lowest level.
+            self._lamp_brightness = max(self._lamp_brightness, percent_to_level(1))
+
+    def _follow_schedule(self) -> None:
+        """Show the level as the schedule fades, also without a connection."""
+        if not self._auto:
+            return
+        before = self._is_on, self._lamp_brightness
+        self._update_level()
+        if (self._is_on, self._lamp_brightness) != before:
+            self._notify_state_changed()
+
+    async def _refresh_connected_lamp(self) -> None:
+        """Follow the schedule and keep the clock right while connected."""
+        if self._transport.connected and self._transport.clock_sync_due:
+            await self._transport.async_sync_clock()
+        # Temporary mode has its own polling option.
+        if self._transport.connected and self._auto and not self._temporary_mode:
+            await self._transport.async_poll_status()
 
     def _refresh_passive_presence(self) -> None:
         """Read presence/RSSI from HA's Bluetooth cache without extra scanning."""
@@ -299,8 +444,8 @@ class ArcadiaBleDevice:
             data.hex(),
         )
 
-        raw_brightness = parse_status_notification(data)
-        if raw_brightness is None:
+        status = parse_status(data)
+        if status is None:
             _LOGGER.debug(
                 "Ignoring unexpected notification from %s: %s",
                 self.address,
@@ -310,17 +455,28 @@ class ArcadiaBleDevice:
 
         # Keep the lamp's own custom mode when it reports one. The built-in
         # cycles (0 and 1) are not reused for manual control.
-        mode = parse_status_mode(data)
+        mode = status.mode
         if mode is not None and mode >= DEFAULT_MANUAL_MODE:
             self._manual_mode = mode
 
-        self._lamp_brightness = raw_brightness
+        self._status_received = True
+        self._auto = status.auto
+        if mode is not None:
+            if status.auto:
+                self._schedule_mode = mode
+                self._schedule_mode_chosen = True
+            elif self._schedule_mode is None:
+                self._schedule_mode = mode
+
+        self._reported_level = status.level
+        self._reported_mode = mode
+        self._update_level()
         self._available = True
         self._notify_state_changed()
 
         _LOGGER.debug(
-            "Parsed brightness from notification: brightness=%s%%",
-            raw_brightness,
+            "Parsed status from notification: %s",
+            status,
         )
 
     def _handle_disconnect(self) -> None:

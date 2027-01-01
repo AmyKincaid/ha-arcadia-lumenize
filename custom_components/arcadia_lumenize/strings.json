@@ -30,6 +30,16 @@
       "ble_advertising": {
         "name": "BLE visible"
       }
+    },
+    "select": {
+      "schedule": {
+        "name": "Schedule"
+      }
+    },
+    "switch": {
+      "auto": {
+        "name": "Auto"
+      }
     }
   },
   "config": {
@@ -81,6 +91,14 @@
     "step": {
       "init": {
         "title": "Arcadia / LumenIZE BLE",
+        "description": "Change the connection settings, or edit a schedule stored on the lamp.",
+        "menu_options": {
+          "settings": "Settings",
+          "edit_schedule": "Edit schedule"
+        }
+      },
+      "settings": {
+        "title": "Arcadia / LumenIZE BLE",
         "description": "Select connection mode and polling settings. IMPORTANT: Polling settings only take effect in temporary mode. Interval is in seconds (valid: {min_interval}-{max_interval}).",
         "data": {
           "lamp_type": "Lamp type",
@@ -92,10 +110,48 @@
         "data_description": {
           "password": "Only change this if you have set a custom password on your lamp. Not all lamps support custom passwords; otherwise leave the default 1234. This setting does not change the lamp's password."
         }
+      },
+      "edit_schedule": {
+        "title": "Edit schedule",
+        "description": "Choose a custom mode. Its schedule is read from the lamp, so close the LumenIZE app first. Light Cycle 1 and 2 are built in and cannot be edited.",
+        "data": {
+          "mode": "Custom mode"
+        }
+      },
+      "schedule_points": {
+        "title": "Schedule for {mode}",
+        "description": "Select a point to change its time and percentage, or add and delete points. A schedule has 1 to 48 points and repeats every day. You can add points in any order. The next step shows them sorted by time. Nothing is sent to the lamp yet.",
+        "data": {
+          "points": "Points"
+        },
+        "submit": "Review"
+      },
+      "review_schedule": {
+        "title": "Review schedule for {mode}",
+        "description": "These are the points in time order. Writing them replaces this schedule on the lamp. If you change anything here, you see the sorted list again first.",
+        "data": {
+          "points": "Points"
+        },
+        "submit": "Write to lamp"
       }
     },
     "error": {
-      "invalid_password": "The password must be exactly 4 digits"
+      "invalid_password": "The password must be exactly 4 digits",
+      "schedule_empty": "Enter at least one point",
+      "schedule_too_many": "A schedule can hold at most {max} points",
+      "schedule_bad_line": "Not a valid schedule point: {value}",
+      "schedule_bad_time": "Not a valid time: {value}. Use HH:MM from 00:00 to 23:59, in quotes when writing YAML",
+      "schedule_duplicate_time": "The time {value} is used more than once",
+      "schedule_bad_percent": "Not a whole number from 0 to 100: {value}",
+      "schedule_unknown_level": "The point at {value} has a level that cannot be shown as a percentage here. Use the get_schedule and set_schedule actions for this schedule",
+      "lamp_not_loaded": "This lamp is not set up or not loaded",
+      "lamp_unreachable": "Could not connect to the lamp. Check that it is powered and that the LumenIZE app is closed",
+      "password_rejected": "The lamp rejected the password. Check it in the integration options",
+      "schedule_read_failed": "The lamp did not return a complete schedule",
+      "schedule_mismatch": "The lamp returned a different schedule from the one that was sent. Previous schedule: {previous}",
+      "schedule_not_confirmed": "The new schedule could not be confirmed, so the lamp may hold either one. Previous schedule: {previous}",
+      "restore_failed": "The schedule was sent, but the earlier Auto, level and mode could not be restored. Check the lamp now. Previous schedule: {previous}",
+      "no_status": "The lamp did not report its status"
     }
   },
   "selector": {
@@ -103,6 +159,106 @@
       "options": {
         "persistent": "Persistent (always connected)",
         "temporary": "Temporary (connect on command)"
+      }
+    },
+    "schedule_points": {
+      "fields": {
+        "time": {
+          "name": "Time"
+        },
+        "percent": {
+          "name": "Brightness"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "schedule_empty": {
+      "message": "Enter at least one point"
+    },
+    "schedule_too_many": {
+      "message": "A schedule can hold at most {max} points"
+    },
+    "schedule_bad_line": {
+      "message": "Not a valid schedule point: {value}"
+    },
+    "schedule_bad_time": {
+      "message": "Not a valid time: {value}. Use HH:MM from 00:00 to 23:59, in quotes when writing YAML"
+    },
+    "schedule_duplicate_time": {
+      "message": "The time {value} is used more than once"
+    },
+    "schedule_bad_percent": {
+      "message": "Not a whole number from 0 to 100: {value}"
+    },
+    "schedule_unknown_level": {
+      "message": "The point at {value} has a level that cannot be shown as a percentage here. Use the get_schedule and set_schedule actions for this schedule"
+    },
+    "lamp_not_loaded": {
+      "message": "This lamp is not set up or not loaded"
+    },
+    "mode_unknown": {
+      "message": "Unknown mode: {mode}"
+    },
+    "mode_not_editable": {
+      "message": "Light Cycle 1 and 2 are built in and cannot be read or edited. Use one of the custom modes"
+    },
+    "no_status": {
+      "message": "The lamp did not report its status"
+    },
+    "change_not_confirmed": {
+      "message": "The lamp did not confirm the change"
+    },
+    "lamp_unreachable": {
+      "message": "Could not connect to the lamp. Check that it is powered and that the LumenIZE app is closed"
+    },
+    "password_rejected": {
+      "message": "The lamp rejected the password. Check it in the integration options"
+    },
+    "schedule_read_failed": {
+      "message": "The lamp did not return a complete schedule"
+    },
+    "schedule_mismatch": {
+      "message": "The lamp returned a different schedule from the one that was sent. Previous schedule: {previous}"
+    },
+    "schedule_not_confirmed": {
+      "message": "The new schedule could not be confirmed, so the lamp may hold either one. Previous schedule: {previous}"
+    },
+    "restore_failed": {
+      "message": "The schedule was sent, but the earlier Auto, level and mode could not be restored. Check the lamp now. Previous schedule: {previous}"
+    }
+  },
+  "services": {
+    "get_schedule": {
+      "name": "Get schedule",
+      "description": "Reads the schedule of a custom mode from the lamp.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Lamp",
+          "description": "The lamp to use."
+        },
+        "mode": {
+          "name": "Custom mode",
+          "description": "The custom mode that holds the schedule."
+        }
+      }
+    },
+    "set_schedule": {
+      "name": "Set schedule",
+      "description": "Replaces the schedule of a custom mode on the lamp. The response holds the previous points as a backup.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Lamp",
+          "description": "The lamp to use."
+        },
+        "mode": {
+          "name": "Custom mode",
+          "description": "The custom mode that holds the schedule."
+        },
+        "points": {
+          "name": "Points",
+          "description": "A list of 1 to 48 points, each with a time (HH:MM) and a percent (0-100)."
+        }
       }
     }
   }

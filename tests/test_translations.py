@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -28,7 +29,7 @@ def test_entity_translations_exist() -> None:
 
 @pytest.mark.parametrize("translation", ["strings.json", "translations/en.json", "translations/de.json"])
 @pytest.mark.parametrize(
-    "section,step", [("config", "user"), ("config", "bluetooth_confirm"), ("options", "init")]
+    "section,step", [("config", "user"), ("config", "bluetooth_confirm"), ("options", "settings")]
 )
 def test_password_help_is_present_in_each_form(translation, section, step) -> None:
     data = json.loads((INTEGRATION_PATH / translation).read_text(encoding="utf-8"))
@@ -36,3 +37,34 @@ def test_password_help_is_present_in_each_form(translation, section, step) -> No
 
     assert form["data"]["password"]
     assert "1234" in form["data_description"]["password"]
+
+
+def _flatten(data, prefix=""):
+    if not isinstance(data, dict):
+        return {prefix: set(re.findall(r"{(\w+)}", data))}
+    result = {}
+    for key, value in data.items():
+        result.update(_flatten(value, f"{prefix}.{key}"))
+    return result
+
+
+def _load(name):
+    return json.loads((INTEGRATION_PATH / name).read_text(encoding="utf-8"))
+
+
+def test_translations_match_strings() -> None:
+    strings = _load("strings.json")
+    assert _load("translations/en.json") == strings
+    assert _flatten(_load("translations/de.json")) == _flatten(strings)
+
+
+def test_every_error_has_a_message() -> None:
+    strings = _load("strings.json")
+    source = "".join(path.read_text(encoding="utf-8") for path in INTEGRATION_PATH.glob("*.py"))
+    keys = set(re.findall(r"(?:ArcadiaError|ScheduleError)\(\s*\"(\w+)\"", source))
+    assert len(keys) > 10
+    assert keys == set(strings["exceptions"])
+    # The form offers only custom modes and never changes Auto by itself.
+    assert keys - set(strings["options"]["error"]) == {
+        "mode_unknown", "mode_not_editable", "change_not_confirmed",
+    }

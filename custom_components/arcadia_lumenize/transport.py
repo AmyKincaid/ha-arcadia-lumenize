@@ -6,6 +6,9 @@ Connection strategy can be selected per config entry:
 
 Diagnostics are passive: health state is updated from connection/write events only.
 No extra BLE health-check connections are created.
+
+A schedule edit holds the lock from its first read until the previous Auto,
+level and mode are back, so no other command can run in between.
 """
 
 from __future__ import annotations
@@ -30,12 +33,25 @@ from .const import (
     DEFAULT_PASSWORD,
     normalize_connection_mode,
 )
+from .errors import ArcadiaError
 from .protocol import (
     CHAR_UUID,
+    DEFAULT_MANUAL_MODE,
     NOTIFY_CHAR_UUID,
     STATUS_QUERY_PACKET,
+    LampStatus,
+    SchedulePoint,
     build_init_packet,
+    clock_packet,
+    is_clock_request,
     parse_login_response,
+    parse_schedule_reply,
+    parse_status,
+    schedule_level,
+    schedule_read_packet,
+    schedule_reply_mode,
+    schedule_write_packet,
+    status_packet,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -49,6 +65,16 @@ GATT_RECOVERY_DELAY = 2
 SCANNER_WAIT_ATTEMPTS = 30
 SCANNER_WAIT_DELAY = 2
 RECONNECT_DELAYS = (0, 15, 30, 60)
+CLOCK_SYNC_INTERVAL = 3600
+# The app can change a schedule as well, so the running one is read again.
+SCHEDULE_REFRESH_INTERVAL = 900
+COMMAND_SETTLE_DELAY = 0.3
+CONFIRM_ATTEMPTS = 3
+SCHEDULE_REPLY_TIMEOUT = 2.0
+SCHEDULE_READ_ATTEMPTS = 3
+SCHEDULE_SETTLE_DELAY = 0.5
+# Waits before each try to put back the state from before a schedule write.
+RESTORE_DELAYS = (0, 2, 5, 10)
 
 
 def _utcnow() -> datetime:
@@ -66,6 +92,7 @@ class ArcadiaBleTransport:
         health_callback: Callable[[], None] | None = None,
         connection_mode: str = DEFAULT_CONNECTION_MODE,
         password: str = DEFAULT_PASSWORD,
+        clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.hass = hass
         self.address = address
@@ -83,6 +110,17 @@ class ArcadiaBleTransport:
         self._login_event = asyncio.Event()
         self._login_accepted: bool | None = None
         self._login_protected = False
+        self._clock = clock
+        self._clock_task: asyncio.Task | None = None
+        self._last_clock_sync: float | None = None
+        self._last_status: LampStatus | None = None
+        self._last_status_frame: bytearray | None = None
+        self._hold_status = False
+        self._schedule_event = asyncio.Event()
+        self._schedule_mode: int | None = None
+        self._schedule_frame: bytes | None = None
+        # Schedules read from the lamp, with the time they were read.
+        self._schedules: dict[int, tuple[list[SchedulePoint], float]] = {}
         self._startup_task: asyncio.Task | None = None
         self._idle_task: asyncio.Task | None = None
         self._reconnect_task: asyncio.Task | None = None
@@ -156,8 +194,279 @@ class ArcadiaBleTransport:
 
         self._cancel_idle_task()
         self._cancel_reconnect_task()
+        if self._clock_task is not None and not self._clock_task.done():
+            self._clock_task.cancel()
+        self._clock_task = None
         async with self._lock:
             await self._disconnect_intentionally("integration stop")
+
+    @property
+    def clock_sync_due(self) -> bool:
+        """Return True when the lamp clock was not set during the last hour."""
+        return (
+            self._last_clock_sync is None
+            or monotonic() - self._last_clock_sync >= CLOCK_SYNC_INTERVAL
+        )
+
+    def scheduled_level(self, mode: int | None) -> int | None:
+        """Return the level a schedule has now, or None when it is not known."""
+        if self._clock is None or mode not in self._schedules:
+            return None
+        return schedule_level(self._schedules[mode][0], self._clock())
+
+    async def async_sync_clock(self) -> None:
+        """Set the lamp clock. This never opens a connection."""
+        async with self._lock:
+            client = self._client
+            if not self._stopping and client is not None and client.is_connected:
+                await self._sync_clock(client)
+
+    async def async_apply_status(
+        self,
+        build: Callable[[LampStatus], LampStatus | None],
+    ) -> None:
+        """Change Auto, level or mode, starting from a fresh status.
+
+        The build function gets the current status and returns the wanted one,
+        or None to send nothing. The lamp must report the change to succeed.
+        """
+        async with self._lock:
+            client = await self._prepare_command()
+            try:
+                current = await self._query_status(client)
+                await self._refresh_running_schedule(client)
+                target = build(current)
+                if target is not None:
+                    if not await self._apply_status(client, target):
+                        raise ArcadiaError("change_not_confirmed")
+                    await self._refresh_running_schedule(client)
+            finally:
+                self._mark_activity()
+
+    async def async_read_schedule(self, mode: int) -> list[SchedulePoint]:
+        """Read the schedule of a custom mode."""
+        async with self._lock:
+            client = await self._prepare_command()
+            try:
+                return await self._read_schedule(client, mode)
+            finally:
+                self._mark_activity()
+
+    async def async_write_schedule(
+        self,
+        mode: int,
+        points: list[SchedulePoint],
+        describe: Callable[[list[SchedulePoint]], str],
+    ) -> list[SchedulePoint]:
+        """Replace a custom schedule and return the previous one.
+
+        Writing activates the edited mode, so the earlier Auto, level and mode
+        are put back afterwards, even when the write could not be confirmed.
+        """
+        packet = schedule_write_packet(mode, points)
+        async with self._lock:
+            client = await self._prepare_command()
+            try:
+                before = await self._query_status(client)
+                if before.mode is None:
+                    raise ArcadiaError("no_status")
+                previous = await self._read_schedule(client, mode)
+                # Unknown until the lamp has returned the new schedule.
+                del self._schedules[mode]
+                # The built-in cycles are not used for manual control.
+                target = before
+                if not before.auto and before.mode < DEFAULT_MANUAL_MODE:
+                    target = before._replace(mode=DEFAULT_MANUAL_MODE)
+
+                error: ArcadiaError | None = None
+                restored = False
+                # Hide the temporary mode change from the entities.
+                self._hold_status = True
+                try:
+                    await self._send(client, packet)
+                    await asyncio.sleep(SCHEDULE_SETTLE_DELAY)
+                    if sorted(await self._read_schedule(client, mode)) != sorted(points):
+                        error = ArcadiaError(
+                            "schedule_mismatch", previous=describe(previous)
+                        )
+                except ArcadiaError as exc:
+                    _LOGGER.debug("Schedule write not confirmed: %r", exc)
+                    error = ArcadiaError(
+                        "schedule_not_confirmed", previous=describe(previous)
+                    )
+                finally:
+                    try:
+                        restored = await self._restore_status(target)
+                    finally:
+                        self._hold_status = False
+                        if self._last_status_frame is not None and self.connected:
+                            self._notification_callback(self._last_status_frame)
+                if not restored:
+                    raise ArcadiaError("restore_failed", previous=describe(previous))
+                if error is not None:
+                    raise error
+                return previous
+            finally:
+                self._mark_activity()
+
+    async def _prepare_command(self) -> BleakClientWithServiceCache:
+        """Return a client that may be sent commands. The lock must be held."""
+        if self._stopping:
+            raise ArcadiaError("lamp_unreachable")
+        try:
+            await self._ensure_connected()
+        except Exception as exc:  # noqa: BLE001
+            if self._health_state not in ("unavailable", "error"):
+                self._set_error("connection_failed", str(exc), "error")
+            raise ArcadiaError("lamp_unreachable") from exc
+        client = self._client
+        if client is None or not client.is_connected:
+            raise ArcadiaError("lamp_unreachable")
+        if self._login_blocked:
+            self._record_password_rejected()
+            if self._temporary_mode:
+                await self._disconnect_after_error(preserve_health_state=True)
+            raise ArcadiaError("password_rejected")
+        return client
+
+    async def _send(self, client: BleakClientWithServiceCache, packet: bytes) -> None:
+        if not await self._write_packet(client, packet):
+            raise ArcadiaError("lamp_unreachable")
+
+    async def _query_status(self, client: BleakClientWithServiceCache) -> LampStatus:
+        try:
+            answered = client.is_connected and await self._poll_status(client)
+        except (BleakError, asyncio.TimeoutError) as exc:
+            raise ArcadiaError("lamp_unreachable") from exc
+        if not answered or self._last_status is None:
+            raise ArcadiaError("no_status")
+        return self._last_status
+
+    async def _apply_status(
+        self,
+        client: BleakClientWithServiceCache,
+        target: LampStatus,
+    ) -> bool:
+        """Send Auto, level and mode, and return True once the lamp reports them."""
+        await self._send(client, status_packet(target))
+        for _ in range(CONFIRM_ATTEMPTS):
+            await asyncio.sleep(COMMAND_SETTLE_DELAY)
+            status = await self._query_status(client)
+            # With Auto on, the schedule decides the level.
+            if (status.auto, status.mode) == (target.auto, target.mode) and (
+                target.auto or status.level == target.level
+            ):
+                return True
+        return False
+
+    async def _restore_status(self, target: LampStatus) -> bool:
+        """Put back Auto, level and mode, reconnecting when the link was lost."""
+        for delay in RESTORE_DELAYS:
+            if delay:
+                await asyncio.sleep(delay)
+            try:
+                # A stop waits for the lock, so an open connection still works.
+                client = self._client
+                if client is None or not client.is_connected:
+                    client = await self._prepare_command()
+                if await self._apply_status(client, target):
+                    return True
+            except ArcadiaError as exc:
+                _LOGGER.debug("Could not restore the lamp state yet: %r", exc)
+        _LOGGER.error("The lamp state from before the schedule write was not restored")
+        return False
+
+    async def _read_schedule(
+        self,
+        client: BleakClientWithServiceCache,
+        mode: int,
+        *,
+        background: bool = False,
+    ) -> list[SchedulePoint]:
+        """Read a schedule. Background reads do not count as a user command."""
+        packet = schedule_read_packet(mode)
+        self._schedule_mode = mode
+        try:
+            for _ in range(SCHEDULE_READ_ATTEMPTS):
+                self._schedule_event.clear()
+                self._schedule_frame = None
+                if background:
+                    await asyncio.wait_for(
+                        client.write_gatt_char(CHAR_UUID, packet, response=False),
+                        timeout=WRITE_TIMEOUT,
+                    )
+                else:
+                    await self._send(client, packet)
+                try:
+                    await asyncio.wait_for(
+                        self._schedule_event.wait(),
+                        timeout=SCHEDULE_REPLY_TIMEOUT,
+                    )
+                    points = parse_schedule_reply(self._schedule_frame or b"")
+                    self._schedules[mode] = (points, monotonic())
+                    return points
+                except asyncio.TimeoutError:
+                    _LOGGER.debug("No schedule reply for mode %d", mode)
+                except ValueError as exc:
+                    _LOGGER.debug("Unusable schedule reply for mode %d: %s", mode, exc)
+        finally:
+            self._schedule_mode = None
+        raise ArcadiaError("schedule_read_failed")
+
+    async def _refresh_running_schedule(
+        self, client: BleakClientWithServiceCache
+    ) -> None:
+        """Read the running schedule when it is missing or old.
+
+        With Auto on, the lamp keeps reporting the last manual level, so the
+        schedule is the only source for the real one.
+        """
+        status = self._last_status
+        if (
+            status is None
+            or not status.auto
+            or status.mode is None
+            or status.mode < DEFAULT_MANUAL_MODE
+            or self._login_blocked
+        ):
+            return
+        known = self._schedules.get(status.mode)
+        if known is not None and monotonic() - known[1] < SCHEDULE_REFRESH_INTERVAL:
+            return
+        try:
+            await self._read_schedule(client, status.mode, background=True)
+        except (ArcadiaError, BleakError, asyncio.TimeoutError) as exc:
+            _LOGGER.debug("Could not read the running schedule: %r", exc)
+            return
+        if self._last_status_frame is not None:
+            self._notification_callback(self._last_status_frame)
+
+    async def _sync_clock(self, client: BleakClientWithServiceCache) -> None:
+        """Set the lamp clock. A failure must not break the connection setup."""
+        if self._clock is None or self._login_blocked:
+            return
+        try:
+            await asyncio.wait_for(
+                client.write_gatt_char(
+                    CHAR_UUID,
+                    clock_packet(self._clock()),
+                    response=False,
+                ),
+                timeout=WRITE_TIMEOUT,
+            )
+            self._last_clock_sync = monotonic()
+        except (BleakError, asyncio.TimeoutError) as exc:
+            _LOGGER.debug("Could not set the lamp clock: %s", exc)
+
+    def _answer_clock_request(self) -> None:
+        if self._clock is None or self._stopping:
+            return
+        if self._clock_task is not None and not self._clock_task.done():
+            return
+        self._clock_task = self.hass.async_create_background_task(
+            self.async_sync_clock(),
+            name="arcadia_lumenize_clock_sync",
+        )
 
     async def async_write(self, *packets: bytes) -> bool:
         async with self._lock:
@@ -234,7 +543,10 @@ class ArcadiaBleTransport:
                 return False
 
             try:
-                return await self._poll_status(client)
+                success = await self._poll_status(client)
+                if success:
+                    await self._refresh_running_schedule(client)
+                return success
             finally:
                 if self._temporary_mode and not was_connected:
                     await self._disconnect_intentionally("status poll complete")
@@ -287,6 +599,8 @@ class ArcadiaBleTransport:
     async def _run_initial_state_sync(self) -> None:
         _LOGGER.info("[%s] Initial BLE state synchronization", self.address)
         await self._connect_and_init()
+        if self._client is not None:
+            await self._refresh_running_schedule(self._client)
         self._mark_activity()
 
     async def _ensure_connected(self) -> None:
@@ -412,6 +726,7 @@ class ArcadiaBleTransport:
         except asyncio.TimeoutError:
             # Some lamps do not answer the login when protection is off.
             _LOGGER.debug("[%s] No login reply from lamp", self.address)
+        await self._sync_clock(client)
         await self._poll_status(client)
 
         if self._connected_callback is not None:
@@ -722,8 +1037,26 @@ class ArcadiaBleTransport:
                 self._login_event.set()
             return
 
+        if is_clock_request(data):
+            self._answer_clock_request()
+            return
+
+        if (reply_mode := schedule_reply_mode(data)) is not None:
+            if reply_mode == self._schedule_mode:
+                self._schedule_frame = bytes(data)
+                self._schedule_event.set()
+            return
+
+        # Only a status reply may complete a status poll.
+        status = parse_status(data)
+        if status is None:
+            _LOGGER.debug("Ignoring unexpected notification: %s", data.hex())
+            return
+        self._last_status = status
+        self._last_status_frame = data
         self._status_event.set()
-        self._notification_callback(data)
+        if not self._hold_status:
+            self._notification_callback(data)
 
     def _on_disconnect(
         self,

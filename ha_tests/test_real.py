@@ -1,0 +1,284 @@
+"""Tests that run in real Home Assistant with a simulated lamp.
+
+Needs its own environment, see "Tests" in the README. Copy custom_components
+and tests/fake_lamp.py next to this file before running it.
+"""
+import asyncio
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+import pytest
+from homeassistant.config_entries import SOURCE_BLUETOOTH, SOURCE_USER
+from homeassistant.loader import async_get_integration
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+D="arcadia_lumenize"; A="AA:BB:CC:11:22:33"
+import custom_components.arcadia_lumenize.light, custom_components.arcadia_lumenize.transport
+from fake_lamp import FakeLamp
+T="custom_components.arcadia_lumenize"
+
+@pytest.fixture(autouse=True)
+def env(hass, enable_custom_integrations):
+    hass.config.components.add("bluetooth")
+    lamps=[]
+    async def est(self,**k):
+        l=lamps[-1] if lamps else FakeLamp("5829"); l.is_connected=True; lamps.append(l); return l
+    with patch(T+".transport.ArcadiaBleTransport._establish_connection",est), \
+         patch(T+".transport.async_scanner_count",return_value=1), \
+         patch(T+".light.bluetooth_component.async_scanner_count",return_value=1), \
+         patch(T+".transport.SLOT_RELEASE_DELAY",0), \
+         patch(T+".transport.COMMAND_SETTLE_DELAY",0), \
+         patch(T+".transport.SCHEDULE_SETTLE_DELAY",0), \
+         patch(T+".device.bluetooth.async_address_present",return_value=True), \
+         patch(T+".device.bluetooth.async_last_service_info",return_value=None):
+        yield lamps
+
+async def test_version(hass):
+    i=await async_get_integration(hass,D)
+    assert i.version
+
+async def test_existing_light_then_options(hass, env):
+    e=MockConfigEntry(domain=D,data={"address":A,"name":"T5"},options={"connection_mode":"persistent"},unique_id=A)
+    e.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(e.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=False)
+    import asyncio; await asyncio.sleep(.1)
+    lid=hass.states.async_entity_ids("light")[0]
+    await hass.services.async_call("light","turn_on",{"entity_id":lid,"brightness_pct":60},blocking=True)
+    assert env[-1].level==80 and hass.states.get(lid).attributes["brightness"]==round(.8*255)
+    errs=[s for s in hass.states.async_all("sensor") if s.state=="password_rejected"]
+    assert errs and "ble_status" in errs[0].entity_id
+    for bad in ("123","abcd"):
+        f=await hass.config_entries.options.async_init(e.entry_id)
+        assert f["type"]=="menu" and f["menu_options"]==["settings","edit_schedule"]
+        f=await hass.config_entries.options.async_configure(f["flow_id"],{"next_step_id":"settings"})
+        r=await hass.config_entries.options.async_configure(f["flow_id"],{"password":bad,"connection_mode":"persistent","status_polling":False,"status_poll_interval":30})
+        assert r["type"]=="form" and r["errors"]=={"password":"invalid_password"}
+        r=await hass.config_entries.options.async_configure(f["flow_id"],{"lamp_type":"pro_t5","password":"5829","connection_mode":"persistent","status_polling":False,"status_poll_interval":30})
+        assert r["type"]=="create_entry" and e.options["password"]=="5829"
+    await hass.async_block_till_done(wait_background_tasks=False); await asyncio.sleep(.1)
+    await hass.services.async_call("light","turn_on",{"entity_id":lid,"brightness_pct":60},blocking=True)
+    assert env[-1].level==60 and hass.states.get(lid).state=="on"
+    await hass.services.async_call("light","turn_off",{"entity_id":lid},blocking=True)
+    assert env[-1].level==0 and hass.states.get(lid).state=="off"
+    from homeassistant.helpers import device_registry as dr
+    devs=dr.async_entries_for_config_entry(dr.async_get(hass),e.entry_id)
+    assert [d.manufacturer for d in devs]==["Arcadia / LumenIZE"]
+    assert [d.model for d in devs]==["LumenIZE Pro T5 UVB"]
+    assert await hass.config_entries.async_unload(e.entry_id)
+
+@pytest.mark.parametrize("src",[SOURCE_USER,SOURCE_BLUETOOTH])
+async def test_new_light(hass, env, src):
+    data=None if src==SOURCE_USER else SimpleNamespace(name="Arcadia1",address=A,connectable=True)
+    with patch(T+".async_setup_entry",return_value=True):
+        r=await hass.config_entries.flow.async_init(D,context={"source":src},data=data)
+        assert r["type"]=="form"
+        i={"lamp_type":"pro_t5","password":"12","connection_mode":"temporary","status_polling":True,"status_poll_interval":30,"name":"T5"}
+        if src==SOURCE_USER: i["address"]=A
+        r=await hass.config_entries.flow.async_configure(r["flow_id"],i)
+        assert r["errors"]=={"password":"invalid_password"}
+        r=await hass.config_entries.flow.async_configure(r["flow_id"],{**i,"password":"0829"})
+        assert r["type"]=="create_entry" and r["options"]["password"]=="0829" and r["title"]=="T5" and r["options"]["lamp_type"]=="pro_t5"
+
+@pytest.mark.parametrize("lang",["en","en-GB"])
+async def test_labels(hass, env, lang):
+    from homeassistant.helpers.translation import async_get_translations
+    c=await async_get_translations(hass,lang,"config",[D])
+    o=await async_get_translations(hass,lang,"options",[D])
+    P=f"component.{D}."
+    assert c[P+"config.step.user.data.lamp_type"]=="Lamp type"
+    assert c[P+"config.step.bluetooth_confirm.data.lamp_type"]=="Lamp type"
+    assert o[P+"options.step.settings.data.lamp_type"]=="Lamp type"
+    r=await hass.config_entries.flow.async_init(D,context={"source":SOURCE_USER})
+    sel=next(v for k,v in r["data_schema"].schema.items() if k=="lamp_type")
+    assert [x["label"] for x in sel.config["options"]]==["LumenIZE Pro T5 UVB","LumenIZE LED Bar"]
+
+@pytest.mark.parametrize("name,default,other",[("Arcadia1","led_bar","pro_t5"),("Arcadia2","pro_t5","led_bar"),("Arcadia9","led_bar","pro_t5")])
+async def test_detect(hass, env, name, default, other):
+    def dflt(r): return next(k.default() for k in r["data_schema"].schema if k=="lamp_type")
+    with patch(T+".async_setup_entry",return_value=True):
+        r=await hass.config_entries.flow.async_init(D,context={"source":SOURCE_BLUETOOTH},data=SimpleNamespace(name=name,address=A,connectable=True))
+        assert dflt(r)==default
+        i={"lamp_type":other,"password":"12","connection_mode":"persistent","status_polling":False,"status_poll_interval":30}
+        r=await hass.config_entries.flow.async_configure(r["flow_id"],i)
+        assert r["errors"] and dflt(r)==other
+        r=await hass.config_entries.flow.async_configure(r["flow_id"],{**i,"password":"5829"})
+        assert r["options"]["lamp_type"]==other
+
+OLD=[{"time":"08:00","percent":50},{"time":"20:00","percent":0}]
+NEW=[{"time":"07:30","percent":100},{"time":"21:00","percent":0}]
+
+async def start(hass, **options):
+    e=MockConfigEntry(domain=D,data={"address":A,"name":"T5"},options={"connection_mode":"persistent","password":"5829",**options},unique_id=A)
+    e.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(e.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=False)
+    await asyncio.sleep(.1)
+    return e
+
+def entity(hass, domain):
+    ids=[i for i in hass.states.async_entity_ids(domain) if "t5" in i]
+    assert len(ids)==1
+    return ids[0]
+
+async def test_entities_and_ids(hass, env):
+    from homeassistant.helpers import entity_registry as er
+    e=await start(hass)
+    ids={x.unique_id for x in er.async_entries_for_config_entry(er.async_get(hass),e.entry_id)}
+    M=A.replace(":","_")
+    assert {f"arcadia_lumenize_{M}",f"{M}_ble_status",f"{M}_ble_connected",f"{M}_auto",f"{M}_schedule"}<=ids
+    assert hass.states.get(entity(hass,"light")).state=="on"
+    assert hass.states.get(entity(hass,"switch")).state=="off"
+    assert hass.states.get(entity(hass,"switch")).attributes["friendly_name"]=="T5 Auto"
+    assert hass.states.get(entity(hass,"select")).attributes["friendly_name"]=="T5 Schedule"
+    from homeassistant.util import dt as dt_util
+    assert env[-1].clock[5]==dt_util.now().hour
+    assert await hass.config_entries.async_unload(e.entry_id)
+
+async def test_auto_and_picker(hass, env):
+    e=await start(hass); lamp=env[-1]
+    sw,se,li=entity(hass,"switch"),entity(hass,"select"),entity(hass,"light")
+    await hass.services.async_call("select","select_option",{"entity_id":se,"option":"Light Cycle 1"},blocking=True)
+    assert not lamp.auto and hass.states.get(se).state=="Light Cycle 1"
+    await hass.services.async_call("switch","turn_on",{"entity_id":sw},blocking=True)
+    assert (lamp.auto,lamp.mode)==(True,0) and hass.states.get(sw).state=="on"
+    await hass.services.async_call("light","turn_on",{"entity_id":li,"brightness_pct":60},blocking=True)
+    assert (lamp.auto,lamp.level,lamp.mode)==(False,60,2)
+    assert hass.states.get(sw).state=="off" and hass.states.get(se).state=="Light Cycle 1"
+    from homeassistant.exceptions import HomeAssistantError
+    lamp.ignore_status_writes=True
+    with pytest.raises(HomeAssistantError,match="did not confirm"):
+        await hass.services.async_call("switch","turn_on",{"entity_id":sw},blocking=True)
+    assert hass.states.get(sw).state=="off"
+    assert await hass.config_entries.async_unload(e.entry_id)
+
+async def test_light_follows_schedule_with_auto_on(hass, env):
+    e=await start(hass); lamp=env[-1]; lamp.level=100; lamp.schedules[2]=[(0,0,0)]; lamp.schedules[3]=[(0,0,72)]
+    sw,se,li=entity(hass,"switch"),entity(hass,"select"),entity(hass,"light")
+    await hass.services.async_call("switch","turn_on",{"entity_id":sw},blocking=True)
+    assert lamp.level==100 and hass.states.get(li).state=="off"
+    await hass.services.async_call("select","select_option",{"entity_id":se,"option":"Custom Mode 2"},blocking=True)
+    assert hass.states.get(li).state=="on" and hass.states.get(li).attributes["brightness"]==round(.72*255)
+    await hass.services.async_call("select","select_option",{"entity_id":se,"option":"Light Cycle 1"},blocking=True)
+    assert hass.states.get(li).state=="unknown"
+    await hass.services.async_call("switch","turn_off",{"entity_id":sw},blocking=True)
+    assert (lamp.auto,lamp.level)==(False,0) and hass.states.get(li).state=="off"
+    assert await hass.config_entries.async_unload(e.entry_id)
+
+async def test_restore_after_restart(hass, env):
+    from homeassistant.core import State
+    from pytest_homeassistant_custom_component.common import mock_restore_cache
+    mock_restore_cache(hass,[State("select.t5_schedule","Light Cycle 2"),State("light.t5_t5","off",{"brightness":255}),State("light.t5","off",{"brightness":255})])
+    e=await start(hass)
+    assert hass.states.get(entity(hass,"select")).state=="Light Cycle 2"
+    li=hass.states.get(entity(hass,"light"))
+    assert li.state=="on" and li.attributes["brightness"]==round(.8*255)
+    assert await hass.config_entries.async_unload(e.entry_id)
+
+async def test_schedule_actions(hass, env):
+    from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+    e=await start(hass); lamp=env[-1]; lamp.auto,lamp.mode,lamp.level=True,1,55
+    async def do(name,**data):
+        return await hass.services.async_call(D,name,{"config_entry_id":e.entry_id,"mode":"Custom Mode 3",**data},blocking=True,return_response=True)
+    assert await do("get_schedule")=={"mode":"Custom Mode 3","points":OLD}
+    assert await do("set_schedule",points=NEW)=={"mode":"Custom Mode 3","points":NEW,"previous_points":OLD}
+    assert lamp.schedules[4]==[(7,30,100),(21,0,0)] and (lamp.auto,lamp.mode,lamp.level)==(True,1,55)
+    # The backup in the response can be sent back as it is.
+    await do("set_schedule",points=OLD)
+    assert lamp.schedules[4]==[(8,0,72),(20,0,0)]
+    for bad,text in (({"mode":"Light Cycle 1"},"built in"),({"points":[]},"at least one"),({"points":[{"time":"25:00","percent":1}]},"25:00"),({"config_entry_id":"x"},"not loaded")):
+        with pytest.raises(ServiceValidationError,match=text):
+            await do("set_schedule",**{"points":NEW,**bad})
+    lamp.ignore_schedule_writes=True
+    with pytest.raises(HomeAssistantError,match="08:00=50, 20:00=0"):
+        await do("set_schedule",points=NEW)
+    assert (lamp.auto,lamp.mode,lamp.level)==(True,1,55)
+    assert await hass.config_entries.async_unload(e.entry_id)
+
+@pytest.mark.parametrize("group,allowed",[("system-admin",True),("system-users",False),("system-read-only",False)])
+async def test_only_admins_write_schedules(hass, env, group, allowed):
+    from homeassistant.core import Context
+    from homeassistant.exceptions import Unauthorized
+    # The first user becomes the owner, who is always an admin.
+    await hass.auth.async_create_user("Owner")
+    user=await hass.auth.async_create_user("Someone",group_ids=[group])
+    e=await start(hass); lamp=env[-1]; before=list(lamp.schedules[4])
+    def write(context):
+        return hass.services.async_call(D,"set_schedule",{"config_entry_id":e.entry_id,"mode":"Custom Mode 3","points":NEW},blocking=True,context=context)
+    if allowed:
+        await write(Context(user_id=user.id))
+    else:
+        with pytest.raises(Unauthorized):
+            await write(Context(user_id=user.id))
+        assert lamp.schedules[4]==before
+        # Automations run without a user.
+        await write(Context())
+    assert lamp.schedules[4]==[(7,30,100),(21,0,0)]
+    assert await hass.config_entries.async_unload(e.entry_id)
+
+async def test_edit_schedule_form(hass, env):
+    e=await start(hass); lamp=env[-1]; options=dict(e.options)
+    o=hass.config_entries.options
+    f=await o.async_init(e.entry_id)
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"edit_schedule"})
+    assert f["step_id"]=="edit_schedule"
+    f=await o.async_configure(f["flow_id"],{"mode":"Custom Mode 5"})
+    shown=lambda r: next(k.description["suggested_value"] for k in r["data_schema"].schema)
+    assert f["step_id"]=="schedule_points" and shown(f)==[{"time":"08:00:00","percent":50},{"time":"20:00:00","percent":0}]
+    field=next(iter(f["data_schema"].schema.values())).serialize()["selector"]["object"]
+    assert field["multiple"] and field["fields"]["percent"]["selector"]["number"]["mode"]=="slider"
+    twice=[{"time":"08:00:00","percent":10},{"time":"08:00:00","percent":20}]
+    f=await o.async_configure(f["flow_id"],{"points":twice})
+    assert f["errors"]=={"base":"schedule_duplicate_time"} and f["description_placeholders"]["value"]=="08:00" and shown(f)==twice
+    f=await o.async_configure(f["flow_id"],{})
+    assert f["errors"]=={"base":"schedule_empty"}
+    before=list(lamp.schedules[6])
+    off,on,noon={"time":"21:00:00","percent":0},{"time":"07:30:00","percent":100},{"time":"12:00:00","percent":51}
+    f=await o.async_configure(f["flow_id"],{"points":[off,on]})
+    assert f["step_id"]=="review_schedule" and not f["errors"] and shown(f)==[on,off]
+    # A change during the review is sorted and shown again, not written.
+    f=await o.async_configure(f["flow_id"],{"points":[on,off,noon]})
+    assert f["step_id"]=="review_schedule" and shown(f)==[on,noon,off]
+    f=await o.async_configure(f["flow_id"],{"points":[on,on]})
+    assert f["step_id"]=="review_schedule" and f["errors"]=={"base":"schedule_duplicate_time"} and shown(f)==[on,on]
+    f=await o.async_configure(f["flow_id"],{})
+    assert f["step_id"]=="review_schedule" and f["errors"]=={"base":"schedule_empty"}
+    assert lamp.schedules[6]==before
+    # A failed write keeps the points, so it can be tried again.
+    lamp.ignore_schedule_writes=True
+    f=await o.async_configure(f["flow_id"],{"points":[on,noon,off]})
+    assert f["step_id"]=="review_schedule" and f["errors"]=={"base":"schedule_mismatch"} and shown(f)==[on,noon,off]
+    lamp.ignore_schedule_writes=False
+    f=await o.async_configure(f["flow_id"],{"points":[on,noon,off]})
+    assert f["type"]=="create_entry" and lamp.schedules[6]==[(7,30,100),(12,0,73),(21,0,0)]
+    # Saving a schedule does not change the options or reload the lamp.
+    assert dict(e.options)==options and len(env)==1
+    assert await hass.config_entries.async_unload(e.entry_id)
+
+async def test_form_shows_rejected_password(hass, env):
+    e=await start(hass,password="1111")
+    o=hass.config_entries.options
+    f=await o.async_init(e.entry_id)
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"edit_schedule"})
+    f=await o.async_configure(f["flow_id"],{"mode":"Custom Mode 1"})
+    assert f["step_id"]=="edit_schedule" and f["errors"]=={"base":"password_rejected"}
+    assert await hass.config_entries.async_unload(e.entry_id)
+
+@pytest.mark.parametrize("lang,auto,schedule",[("en","Auto","Schedule"),("de","Auto","Zeitplan")])
+async def test_new_labels(hass, env, lang, auto, schedule):
+    from homeassistant.helpers.translation import async_get_translations
+    P=f"component.{D}."
+    n=await async_get_translations(hass,lang,"entity",[D])
+    assert (n[P+"entity.switch.auto.name"],n[P+"entity.select.schedule.name"])==(auto,schedule)
+    for category,key in (("services","services.set_schedule.fields.points.name"),("exceptions","exceptions.schedule_empty.message"),("options","options.step.init.menu_options.edit_schedule"),("options","options.step.review_schedule.submit"),("selector","selector.schedule_points.fields.percent.name")):
+        assert P+key in await async_get_translations(hass,lang,category,[D])
+
+def test_action_description():
+    from pathlib import Path
+    from homeassistant.helpers.selector import validate_selector
+    from homeassistant.util.yaml import load_yaml_dict
+    d=load_yaml_dict(str(Path(custom_components.arcadia_lumenize.__file__).with_name("services.yaml")))
+    assert set(d["get_schedule"]["fields"])=={"config_entry_id","mode"}
+    assert set(d["set_schedule"]["fields"])=={"config_entry_id","mode","points"}
+    for action in d.values():
+        for field in action["fields"].values():
+            validate_selector(field["selector"])

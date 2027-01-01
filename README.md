@@ -9,12 +9,16 @@ This integration adds local Bluetooth support for Arcadia / LumenIZE LED bar dev
 - Connects to Arcadia / LumenIZE BLE LED bars using Home Assistant Bluetooth
 - Adds the device as a `light` entity
 - Supports brightness control
+- `Auto` switch to let the lamp follow its own schedule
+- `Schedule` picker for the seven modes in the LumenIZE app
+- Reading and editing the five custom schedules
+- Keeps the lamp clock in step with Home Assistant
 - Auto-discovery via Bluetooth when the device is connectable
 - Manual setup using the device Bluetooth MAC address
 
 ## Requirements
 
-- Home Assistant 2023.10.0 or later
+- Home Assistant 2025.7.0 or later
 - Bluetooth support enabled
 - The `bluetooth` integration installed and running
 
@@ -50,11 +54,11 @@ If the device is not discovered automatically, enter the Bluetooth MAC address m
 
 ### Lamp type
 
-Choose LumenIZE LED Bar or LumenIZE Pro T5 UVB during setup or later under Configure. For discovered lamps, the type is preselected from the Bluetooth name (`Arcadia1` for the LED Bar, `Arcadia2` for the Pro T5) and can be changed. This only sets the model shown in Home Assistant.
+Choose LumenIZE LED Bar or LumenIZE Pro T5 UVB during setup or later under Configure > Settings. For discovered lamps, the type is preselected from the Bluetooth name (`Arcadia1` for the LED Bar, `Arcadia2` for the Pro T5) and can be changed. This only sets the model shown in Home Assistant.
 
 ### Lamp password
 
-The four-digit lamp password setting is available during setup and later under Settings > Devices & Services > Arcadia LumenIZE > Configure. Not all lamps support custom passwords. Leave the default `1234` unchanged unless you have set a custom password for the lamp in the LumenIZE app. This setting must match the lamp's password; it does not change the password on the lamp. If a protected lamp refuses it, the `BLE status` sensor shows `password_rejected`.
+The four-digit lamp password setting is available during setup and later under Settings > Devices & Services > Arcadia LumenIZE > Configure > Settings. Not all lamps support custom passwords. Leave the default `1234` unchanged unless you have set a custom password for the lamp in the LumenIZE app. This setting must match the lamp's password; it does not change the password on the lamp. If a protected lamp refuses it, the `BLE status` sensor shows `password_rejected` and no commands are sent.
 
 ### Connection mode option
 
@@ -96,6 +100,66 @@ The lamp's Bluetooth controller appears to require a very good and stable Blueto
 
 If this happens repeatedly while using `Persistent (always connected)`, switch the device to `Temporary (connect on command)` in the integration options. Also check the Bluetooth adapter's placement, range, and possible sources of interference.
 
+## Auto and schedules
+
+> The Auto, clock and schedule commands come from [bini74/lumenize](https://github.com/bini74/lumenize). Switching Auto on and off, changing between custom schedules, and reading and writing a custom schedule are confirmed on one Pro T5. Light Cycle 1 and 2 and recovery from failed writes are **only tested with a simulated lamp**. Check the lamp after using these features, especially above an animal.
+
+The lamp stores its schedules itself and keeps following them without Home Assistant. It allows only one Bluetooth connection, so close the LumenIZE app first.
+
+### Auto switch and schedule picker
+
+- **Auto** on lets the lamp follow the chosen schedule. Auto off keeps the level of the running custom schedule. If that level is not known, for example in a Light Cycle, the lamp is turned off. The switch shows what the lamp reports, and is unknown until the first status.
+- **Schedule** chooses between `Light Cycle 1`, `Light Cycle 2` and `Custom Mode 1` to `Custom Mode 5`. With Auto on, the lamp changes schedule immediately. With Auto off, the choice is only remembered until you turn Auto on.
+- Using the light entity turns Auto off, as in the app. Turning Auto on again goes back to the chosen schedule.
+- If Auto is turned off while the schedule is at 0%, the lamp stays off.
+
+With Auto on, the lamp does not report its real level, only the last one set by hand. The lamp fades gradually from one schedule point to the next. The light entity therefore shows a level calculated from the schedule and Home Assistant's clock, updated about every 30 seconds. It assumes an even fade, so it can differ slightly from the real output. After the last point of the day, it shows that point's level until the first point of the next day; a fade across midnight has not been checked on a lamp. For Light Cycle 1 and 2 the light is `unknown`, because those schedules cannot be read. The running schedule is read again about every 15 minutes, so changes made in the app show up with a delay.
+
+While Auto is on, the status is refreshed about every 30 seconds in persistent mode. Temporary mode uses its own polling option; without polling, changes made outside Home Assistant are not noticed.
+
+### Editing a schedule
+
+Go to Settings > Devices & Services > Arcadia LumenIZE > Configure > Edit schedule and pick a custom mode. The schedule is read from the lamp and shown as a list of points. Select a point to change it with a time picker and a 0-100% slider, or add and delete points in any order. **Review** then shows the points sorted by time, and **Write to lamp** saves them. If you change anything during the review, the sorted list is shown again first. Nothing changes on the lamp before you select **Write to lamp**.
+
+A schedule has 1 to 48 points with different times and repeats every day. The lamp has no separate schedules for weekdays. Light Cycle 1 and 2 are built in and cannot be read or edited.
+
+Saving replaces the schedule on the lamp. The integration then reads it back to check it, and puts back the earlier Auto, level and mode, because writing a schedule makes the lamp switch to it. If the lamp was under manual control in a built-in cycle, it is left in `Custom Mode 1` at the same level.
+
+### Actions
+
+`arcadia_lumenize.get_schedule` returns the points of a custom mode. `arcadia_lumenize.set_schedule` replaces them and returns the previous points as a backup. Only administrators can use `set_schedule` directly; automations can always use it:
+
+```yaml
+action: arcadia_lumenize.set_schedule
+data:
+  config_entry_id: YOUR_ENTRY_ID
+  mode: Custom Mode 1
+  points:
+    - time: "08:00"
+      percent: 50
+    - time: "20:00"
+      percent: 0
+response_variable: result
+```
+
+Keep the quotes around the times. Choosing the lamp in the visual editor fills in the entry ID. `result.previous_points` can be sent back as `points` to undo the change. A point whose level does not match any percentage in the app is returned with a raw `level` instead of `percent`, so that a backup stays exact.
+
+### Percentages in schedules and on the light
+
+Schedule percentages use the same scale as the app: 0% is off, and 1-100% is sent to the lamp as 45-100. The light entity sends its percentage unchanged. The same number therefore means a different output:
+
+| Shown | Schedule sends | Light entity sends |
+| --- | --- | --- |
+| 1% | 45 | 1 |
+| 50% | 72 | 50 |
+| 100% | 100 | 100 |
+
+When Auto reaches a point set to 50%, the light entity therefore shows about 72%. The light entity keeps its scale on purpose, because changing it would raise the UVB output of existing automations. Some neighbouring percentages give the same level, so a schedule can read back as 1% different.
+
+### Lamp clock
+
+The lamp clock is set to Home Assistant's local time after each login, when the lamp asks for it, and every hour while connected.
+
 ## Supported Devices
 
 - Arcadia LumenIZE Jungle Dawn LED Bar
@@ -118,8 +182,12 @@ The integration is implemented as a Home Assistant custom component in `custom_c
 - `const.py` contains shared constants and normalization for connection and status-polling options.
 - `protocol.py` encodes commands and parses the BLE status packets used by the device.
 - `transport.py` manages BLE connections, notifications, retries, reconnects, temporary idle disconnects, and transport health.
+- `errors.py` contains the translated errors.
 - `device.py` contains the device model, command semantics, state, diagnostics, and status polling.
 - `light.py` exposes the controllable Home Assistant `light` entity.
+- `switch.py` exposes the `Auto` switch.
+- `select.py` exposes the schedule picker.
+- `services.py` and `services.yaml` provide the schedule actions.
 - `sensor.py` exposes diagnostic sensors such as status, timestamps, RSSI, and the last error.
 - `binary_sensor.py` exposes diagnostic connection and advertising state.
 - `strings.json` and `translations/` contain the config-flow and entity translations.
@@ -139,7 +207,13 @@ When changing a specific area, run its test module first, for example:
 python -m pytest tests/test_transport.py -q
 ```
 
-The tests provide lightweight Home Assistant and Bluetooth test doubles, so a full Home Assistant installation is not required for the unit-test suite.
+The tests provide lightweight Home Assistant and Bluetooth test doubles, so a full Home Assistant installation is not required for the unit-test suite. `tests/fake_lamp.py` is a simulated lamp for Auto, modes, clock and schedules.
+
+`ha_tests/test_real.py` runs the integration in real Home Assistant with the same simulated lamp. Use a separate Linux environment for it, because its test plugin clashes with the test doubles:
+
+1. Copy the contents of `ha_tests`, `tests/fake_lamp.py` and `custom_components` into an empty folder, and add an empty `custom_components/__init__.py`.
+2. Install `pytest-homeassistant-custom-component`, `aiousbwatcher` and the `requirements` listed in the manifests of Home Assistant's own `bluetooth` and `usb` integrations.
+3. Run `python -m pytest -q` in that folder.
 
 ## License
 

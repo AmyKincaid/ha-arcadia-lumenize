@@ -73,8 +73,9 @@ class ArcadiaBLELight(RestoreEntity, LightEntity):
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
 
+        # A state the lamp has already reported is newer than the stored one.
         last_state = await self.async_get_last_state()
-        if last_state is not None:
+        if last_state is not None and not self._device.status_received:
             self._attr_is_on = last_state.state == STATE_ON
             if last_state.attributes.get(ATTR_BRIGHTNESS) is not None:
                 self._attr_brightness = int(last_state.attributes[ATTR_BRIGHTNESS])
@@ -82,6 +83,8 @@ class ArcadiaBLELight(RestoreEntity, LightEntity):
             self.async_write_ha_state()
 
         self._device.register_callback(self._device_update)
+        if self._device.status_received:
+            self._device_update()
 
     async def async_will_remove_from_hass(self) -> None:
         self._device.unregister_callback(self._device_update)
