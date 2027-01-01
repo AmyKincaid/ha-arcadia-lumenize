@@ -1,5 +1,7 @@
 # Arcadia LumenIZE
 
+[Deutsch](README.de.md) | English
+
 Home Assistant custom component for Arcadia / LumenIZE BLE LED bars.
 
 This integration adds local Bluetooth support for Arcadia / LumenIZE LED bar devices as a Home Assistant `light` entity.
@@ -107,7 +109,7 @@ The link to visit the device on its device page opens the Arcadia LumenIZE integ
 
 ## Auto and schedules
 
-> The Auto, clock and schedule commands come from [bini74/lumenize](https://github.com/bini74/lumenize). Switching Auto on and off, changing between custom schedules, and reading and writing a custom schedule are confirmed on one Pro T5. Light Cycle 1 and 2 and recovery from failed writes are **only tested with a simulated lamp**. Check the lamp after using these features, especially above an animal.
+> The Auto, clock and schedule commands come from [bini74/lumenize](https://github.com/bini74/lumenize). Switching Auto on and off, changing between custom schedules, and reading and writing a custom schedule are confirmed on a Pro T5 and a Jungle Dawn LED Bar. Light Cycle 1 and 2 and recovery from failed writes are **only tested with a simulated lamp**. Check the lamp after using these features, especially above an animal.
 
 The lamp stores its schedules itself and keeps following them without Home Assistant. It allows only one Bluetooth connection, so close the LumenIZE app first.
 
@@ -139,7 +141,7 @@ Picking a custom schedule under Configure > Schedules also offers:
 - **Paste the copied schedule** shows the current and the new steps, and replaces the schedule once you confirm.
 - **Clear** removes all steps once you confirm. Home Assistant keeps no backup. The schedule that is running or chosen in the `Schedule` picker cannot be cleared; choose another one first.
 
-**Cancel** returns to the list without changing anything. After Paste and Clear, the list of schedules opens again with the result. Copy and Clear are not offered for an empty schedule. Pasting and clearing are confirmed on one Pro T5.
+**Cancel** returns to the list without changing anything. After Paste and Clear, the list of schedules opens again with the result. Copy and Clear are not offered for an empty schedule. Pasting and clearing are confirmed on a Pro T5 and a Jungle Dawn LED Bar.
 
 ### Actions
 
@@ -179,7 +181,7 @@ The lamp clock is set to Home Assistant's local time after each login, when the 
 
 ## Password lock
 
-> The lock command comes from [bini74/lumenize](https://github.com/bini74/lumenize). The command for setting a password comes from the LumenIZE Android app 1.1.4. Locking, unlocking and setting a password are confirmed on one Pro T5.
+> The lock command comes from [bini74/lumenize](https://github.com/bini74/lumenize). The command for setting a password comes from the LumenIZE Android app 1.1.4. Locking, unlocking and setting a password are confirmed on a Pro T5 and a Jungle Dawn LED Bar.
 
 - The **Password lock** switch does the same as a quick tap on the padlock in the app. On means the lamp asks for its password. The password itself does not change.
 - **New password** under **Configure > Password** does the same as holding the padlock: it sets a new four-digit password on the lamp. If the lock is off, it is turned on first and stays on, because the lamp only changes its password while locked. Home Assistant saves the password once the lamp has accepted it.
