@@ -168,15 +168,15 @@
       },
       "set_password": {
         "title": "Passwort",
-        "description": "Um ein neues Passwort festzulegen, schalte zuerst die Passwortsperre ein und schließe die LumenIZE-App. Die Prüfung kann einige Minuten dauern.",
+        "description": "Schließe die LumenIZE-App, bevor du ein neues Passwort festlegst. Dabei wird auch die Passwortsperre eingeschaltet. Die Prüfung kann einige Minuten dauern.",
         "data": {
-          "password": "Aktuelles Passwort",
-          "new_password": "Neues Passwort",
-          "repeat_password": "Neues Passwort wiederholen"
+          "password": "Aktuelles Passwort (4 Ziffern)",
+          "new_password": "Neues Passwort (4 Ziffern)",
+          "repeat_password": "Neues Passwort wiederholen (4 Ziffern)"
         },
         "data_description": {
           "password": "Wähle das Auge, um es anzuzeigen. Ändere es nur, wenn das Passwort in der LumenIZE-App geändert wurde (Standard: 1234). Die Lampe wird dadurch nicht geändert.",
-          "new_password": "4 Ziffern. Ändert das Passwort auf der Lampe. Leer lassen, um das aktuelle zu behalten."
+          "new_password": "Ändert das Passwort auf der Lampe. Leer lassen, um das aktuelle zu behalten."
         },
         "submit": "Speichern"
       }
@@ -202,7 +202,7 @@
       "password_mismatch": "Die Passwörter stimmen nicht überein",
       "password_not_changed": "Die Lampe hat ihr altes Passwort behalten",
       "password_not_confirmed": "Das neue Passwort konnte nicht bestätigt werden, auf der Lampe kann das alte oder das neue gespeichert sein. Wenn sich Home Assistant nicht mehr anmelden kann, gib das neue Passwort unter Konfigurieren > Passwort ein",
-      "password_needs_lock": "Schalte zuerst die Passwortsperre ein. Das Passwort kann nur geändert werden, solange die Lampe gesperrt ist",
+      "password_needs_lock": "Die Passwortsperre konnte nicht eingeschaltet werden, daher wurde das Passwort nicht geändert. Schalte die Passwortsperre ein und versuche es erneut",
       "password_save_first": "Speichere zuerst das korrigierte aktuelle Passwort und lege dann ein neues fest"
     }
   },
@@ -296,7 +296,7 @@
       "message": "Das neue Passwort konnte nicht bestätigt werden, auf der Lampe kann das alte oder das neue gespeichert sein. Wenn sich Home Assistant nicht mehr anmelden kann, gib das neue Passwort unter Konfigurieren > Passwort ein"
     },
     "password_needs_lock": {
-      "message": "Schalte zuerst die Passwortsperre ein. Das Passwort kann nur geändert werden, solange die Lampe gesperrt ist"
+      "message": "Die Passwortsperre konnte nicht eingeschaltet werden, daher wurde das Passwort nicht geändert. Schalte die Passwortsperre ein und versuche es erneut"
     }
   },
   "services": {

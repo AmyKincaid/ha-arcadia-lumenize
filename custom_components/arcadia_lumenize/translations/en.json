@@ -168,15 +168,15 @@
       },
       "set_password": {
         "title": "Password",
-        "description": "To set a new password, turn on the Password lock switch and close the LumenIZE app first. Checking it can take a few minutes.",
+        "description": "Close the LumenIZE app before setting a new password. This also turns on Password lock. Checking it can take a few minutes.",
         "data": {
-          "password": "Current password",
-          "new_password": "New password",
-          "repeat_password": "Repeat new password"
+          "password": "Current password (4 digits)",
+          "new_password": "New password (4 digits)",
+          "repeat_password": "Repeat new password (4 digits)"
         },
         "data_description": {
           "password": "Select the eye to view it. Only edit it if the password was changed in the LumenIZE app (default: 1234). This does not change the lamp.",
-          "new_password": "4 digits. Changes the password on the lamp. Leave empty to keep the current one."
+          "new_password": "Changes the password on the lamp. Leave empty to keep the current one."
         },
         "submit": "Save"
       }
@@ -202,7 +202,7 @@
       "password_mismatch": "The passwords are not the same",
       "password_not_changed": "The lamp kept its old password",
       "password_not_confirmed": "The new password could not be confirmed, so the lamp may hold either the old or the new one. If Home Assistant can no longer log in, enter the new password under Configure > Password",
-      "password_needs_lock": "Turn on the Password lock switch first. The password can only be changed while the lamp is locked",
+      "password_needs_lock": "Password lock could not be turned on, so the password was not changed. Turn on the Password lock switch, then try again",
       "password_save_first": "Save the corrected current password first, then set a new one"
     }
   },
@@ -296,7 +296,7 @@
       "message": "The new password could not be confirmed, so the lamp may hold either the old or the new one. If Home Assistant can no longer log in, enter the new password under Configure > Password"
     },
     "password_needs_lock": {
-      "message": "Turn on the Password lock switch first. The password can only be changed while the lamp is locked"
+      "message": "Password lock could not be turned on, so the password was not changed. Turn on the Password lock switch, then try again"
     }
   },
   "services": {

@@ -136,16 +136,52 @@ async def test_link_stays_open_while_the_lamp_saves_the_password(make, monkeypat
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("password", ["1234", "5829"])
-async def test_password_of_an_unlocked_lamp_is_left_alone(make, password):  # noqa: F811
+@pytest.mark.parametrize("connection", ["persistent", "temporary"])
+@pytest.mark.parametrize("lost", [True, False])
+async def test_set_password_turns_the_lock_on(make, connection, lost):  # noqa: F811
+    lamp = FakeLamp()
+    lamp.protected = False
+    lamp.drop_link_after_lock_write = lost
+    lamp.auto, lamp.level, lamp.mode = True, 60, 4
+    device, _ = await make(lamp, connection_mode=connection)
+    assert device.locked is False
+    await device.async_set_password("0417")
+    assert lamp.protected is True and lamp.password == digits("0417")
+    assert device.locked is True and state(lamp) == (True, 60, 4)
+    # The lock comes first.
+    order = [p[:2] for p in lamp.writes if p[:2] in (b"\x06\xf2", b"\x05\x0f")]
+    assert order == [b"\x06\xf2", b"\x05\x0f"]
+    await device._transport.async_stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "password,ignored,key",
+    [("5829", False, "password_rejected"), ("1234", True, "password_needs_lock")],
+)
+async def test_password_is_not_sent_without_the_lock(make, password, ignored, key):  # noqa: F811
     lamp = FakeLamp(password)
     lamp.protected = False
+    lamp.ignore_lock_writes = ignored
     device, _ = await make(lamp)
     with pytest.raises(errors.ArcadiaError) as error:
         await device.async_set_password("0417")
-    assert error.value.translation_key == "password_needs_lock"
+    assert error.value.translation_key == key
     assert lamp.sent(5, 0x0F) == [] and lamp.password == digits(password)
+    # With a wrong saved password, locking would shut Home Assistant out.
+    assert lamp.protected is False and len(lamp.sent(6, 0xF2)) == ignored
     assert device._transport._password == "1234"
+
+
+@pytest.mark.asyncio
+async def test_lamp_without_a_login_reply_is_not_locked(make):  # noqa: F811
+    device, lamp = await make()
+    device._transport._login_accepted = None
+    device._transport._login_protected = False
+    with pytest.raises(errors.ArcadiaError) as error:
+        await device.async_set_password("0417")
+    assert error.value.translation_key == "password_needs_lock"
+    assert lamp.sent(6, 0xF2) == [] and lamp.sent(5, 0x0F) == []
 
 
 @pytest.mark.asyncio

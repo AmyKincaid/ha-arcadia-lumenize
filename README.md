@@ -180,7 +180,7 @@ The lamp clock is set to Home Assistant's local time after each login, when the 
 > The lock command comes from [bini74/lumenize](https://github.com/bini74/lumenize). The command for setting a password comes from the LumenIZE Android app 1.1.4. Locking, unlocking and setting a password are confirmed on one Pro T5.
 
 - The **Password lock** switch does the same as a quick tap on the padlock in the app. On means the lamp asks for its password. The password itself does not change.
-- **New password** under **Configure > Password** does the same as holding the padlock: it sets a new four-digit password on the lamp. As in the app, the lock must be on. Home Assistant saves the password once the lamp has accepted it.
+- **New password** under **Configure > Password** does the same as holding the padlock: it sets a new four-digit password on the lamp. If the lock is off, it is turned on first and stays on, because the lamp only changes its password while locked. Home Assistant saves the password once the lamp has accepted it.
 
 The lock only affects other phones and apps. Home Assistant logs in with the saved password, so everyone who can use the lamp there can still control it. The switch shows what the lamp reported at the last login. It is unknown for lamps that do not answer a login, and a change made in the app shows up after the next connection.
 

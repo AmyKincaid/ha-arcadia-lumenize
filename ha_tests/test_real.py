@@ -4,9 +4,8 @@ Needs its own environment, see "Tests" in the README. Copy custom_components
 and tests/fake_lamp.py next to this file before running it.
 """
 import asyncio
-import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 import pytest
 from homeassistant.config_entries import SOURCE_BLUETOOTH, SOURCE_USER
 from homeassistant.loader import async_get_integration
@@ -423,6 +422,37 @@ async def test_set_password_form(hass, env):
     await hass.async_block_till_done(wait_background_tasks=False); await asyncio.sleep(.1)
     assert lamp.password==bytes([0,4,1,7]) and lamp.logged_in
     assert not [s for s in hass.states.async_all("sensor") if s.state=="password_rejected"]
+    assert await hass.config_entries.async_unload(e.entry_id)
+
+async def test_new_password_turns_the_lock_on(hass, env):
+    e=await start(hass); lamp=env[-1]; o=hass.config_entries.options; sw="switch.t5_password_lock"
+    await hass.services.async_call("switch","turn_off",{"entity_id":sw},blocking=True)
+    assert not lamp.protected
+    f=await o.async_init(e.entry_id)
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"set_password"})
+    f=await o.async_configure(f["flow_id"],{"password":"5829","new_password":"0417","repeat_password":"0417"})
+    assert f["type"]=="create_entry" and e.options["password"]=="0417"
+    assert lamp.protected and lamp.password==bytes([0,4,1,7])
+    await hass.async_block_till_done(wait_background_tasks=False); await asyncio.sleep(.1)
+    assert hass.states.get(sw).state=="on"
+    assert await hass.config_entries.async_unload(e.entry_id)
+
+async def test_window_closed_during_password_change(hass, env):
+    from homeassistant.data_entry_flow import UnknownFlow
+    e=await start(hass); lamp=env[-1]; before=dict(e.options); o=hass.config_entries.options
+    f=await o.async_init(e.entry_id)
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"set_password"})
+    with patch(T+".transport.PASSWORD_SETTLE_DELAY",.2):
+        change=asyncio.create_task(o.async_configure(f["flow_id"],{"password":"5829","new_password":"0417","repeat_password":"0417"}))
+        await asyncio.sleep(.1)
+        assert lamp.sent(5,0x0F)
+        o.async_abort(f["flow_id"])
+        with pytest.raises(UnknownFlow):
+            await change
+    # The lamp has the new password, so Home Assistant must have saved it.
+    assert lamp.password==bytes([0,4,1,7]) and dict(e.options)=={**before,"password":"0417"}
+    await hass.async_block_till_done(wait_background_tasks=False); await asyncio.sleep(.1)
+    assert lamp.logged_in
     assert await hass.config_entries.async_unload(e.entry_id)
 
 def test_action_description():

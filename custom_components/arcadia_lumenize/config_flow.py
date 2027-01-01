@@ -671,7 +671,7 @@ class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
         # from the level could show a slightly different one.
         points = _steps_table(
             [
-                (item["time"][:5], f"{int(item['percent'])}%")
+                (points_from_dicts([item])[0].time, f"{int(item['percent'])}%")
                 for item in self._schedule_points
             ]
         )
@@ -766,10 +766,13 @@ class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
                     except (ArcadiaError, ScheduleError) as exc:
                         errors["base"], placeholders = _error_details(exc)
             if not errors:
-                return self.async_create_entry(
-                    title="",
-                    data={**self._config_entry.options, CONF_PASSWORD: password},
+                options = {**self._config_entry.options, CONF_PASSWORD: password}
+                # Save it here as well: if the window was closed in the meantime,
+                # the result below is dropped, but the lamp has the new password.
+                self.hass.config_entries.async_update_entry(
+                    self._config_entry, options=options
                 )
+                return self.async_create_entry(title="", data=options)
 
         # A new password is never filled in again after an error.
         return self.async_show_form(
@@ -789,13 +792,6 @@ class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
         self,
         user_input: dict | None = None,
     ) -> FlowResult:
-        current_mode = normalize_connection_mode(
-            self._config_entry.options.get(
-                CONF_CONNECTION_MODE,
-                DEFAULT_CONNECTION_MODE,
-            )
-        )
-
         if user_input is not None:
             normalized_mode = normalize_connection_mode(
                 user_input.get(CONF_CONNECTION_MODE)

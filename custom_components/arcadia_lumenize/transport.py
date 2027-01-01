@@ -334,24 +334,32 @@ class ArcadiaBleTransport:
         async with self._lock:
             client = await self._prepare_command()
             try:
-                # An unlocked lamp can still refuse a wrong password. Locking it
-                # would then shut Home Assistant out.
-                if enabled and self._login_accepted is False:
-                    raise ArcadiaError("password_rejected")
-                self._protected = None
-                await self._send(client, lock_packet(enabled))
-                await asyncio.sleep(COMMAND_SETTLE_DELAY)
-                await self._login_again()
-                if self._login_blocked:
-                    raise ArcadiaError("password_rejected")
-                if self._protected is not enabled:
-                    raise ArcadiaError("change_not_confirmed")
+                await self._switch_lock(client, enabled)
             finally:
                 self._mark_activity()
 
-    async def async_set_password(self, password: str) -> None:
-        """Set a new password. The lamp must be locked, as in the official app.
+    async def _switch_lock(
+        self, client: BleakClientWithServiceCache, enabled: bool
+    ) -> None:
+        """Switch the lock and check it on a new connection."""
+        # An unlocked lamp can still refuse a wrong password. Locking it would
+        # then shut Home Assistant out.
+        if enabled and self._login_accepted is False:
+            raise ArcadiaError("password_rejected")
+        self._protected = None
+        await self._send(client, lock_packet(enabled))
+        await asyncio.sleep(COMMAND_SETTLE_DELAY)
+        await self._login_again()
+        if self._login_blocked:
+            raise ArcadiaError("password_rejected")
+        if self._protected is not enabled:
+            raise ArcadiaError("change_not_confirmed")
 
+    async def async_set_password(self, password: str) -> None:
+        """Set a new password, and turn the lock on first when it is off.
+
+        The official app only offers this while the lamp is locked. The lock
+        stays on afterwards, also when the password could not be changed.
         Without a clear answer the lamp can hold either password, so the new one
         is tried first and then the old one.
         """
@@ -361,9 +369,22 @@ class ArcadiaBleTransport:
             previous = self._password
             confirmed = False
             try:
+                if self._login_accepted is False:
+                    raise ArcadiaError("password_rejected")
+                # Without an answer to the login, it is not known whether the
+                # lamp accepts the saved password, so do not lock it.
+                if self._login_accepted and not self._login_protected:
+                    try:
+                        await self._switch_lock(client, True)
+                    except ArcadiaError as exc:
+                        if exc.translation_key != "change_not_confirmed":
+                            raise
+                    client = self._client
                 # An unlocked lamp might accept any password, so the change
                 # could not be checked.
-                if not (self._login_accepted and self._login_protected):
+                if client is None or not (
+                    self._login_accepted and self._login_protected
+                ):
                     raise ArcadiaError("password_needs_lock")
                 self._protected = None
                 try:
@@ -903,7 +924,7 @@ class ArcadiaBleTransport:
                     "[%s] BLE WRITE attempt=%d packet=%s",
                     self.address,
                     attempt + 1,
-                    # Family 6 can hold a new password, so never log it.
+                    # These can hold a password, so never log them.
                     "hidden" if pkt[0] in (0x05, 0x06) else pkt.hex(),
                 )
                 await asyncio.wait_for(
