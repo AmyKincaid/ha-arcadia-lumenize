@@ -159,6 +159,11 @@ class ArcadiaBleDevice:
         return self._schedule_mode
 
     @property
+    def locked(self) -> bool | None:
+        """Return whether the lamp asks for its password, or None if unknown."""
+        return self._transport.protected
+
+    @property
     def ble_connected(self) -> bool:
         return self._transport.connected
 
@@ -331,6 +336,20 @@ class ArcadiaBleDevice:
         return await self._transport.async_write_schedule(
             mode, points, _describe_points
         )
+
+    async def async_set_lock(self, enabled: bool) -> None:
+        """Turn the lamp's password protection on or off."""
+        try:
+            await self._transport.async_set_lock(enabled)
+        finally:
+            self._notify_state_changed()
+
+    async def async_set_password(self, password: str) -> None:
+        """Set a new lamp password. The caller must save it once this succeeds."""
+        try:
+            await self._transport.async_set_password(password)
+        finally:
+            self._notify_state_changed()
 
     async def async_turn_on(self, brightness_pct: int) -> bool:
         success = await self._transport.async_write(

@@ -9,6 +9,7 @@ class FakeLamp:
         self.is_connected = True
         self.callback = None
         self.logged_in = False
+        self.protected = True
         self.auto = False
         # The last manual level. Like the real lamp, this one also reports it with
         # Auto on, whatever the schedule does.
@@ -23,6 +24,9 @@ class FakeLamp:
         self.ignore_status_writes = False
         self.truncate_replies = False
         self.drop_link_after_schedule_write = False
+        self.ignore_lock_writes = False
+        self.lock_result = 1  # None sends no reply
+        self.drop_link_after_lock_write = False
 
     async def start_notify(self, characteristic, callback):
         self.callback = callback
@@ -40,12 +44,12 @@ class FakeLamp:
         assert len(packet) == (152 if (family, operation) == (3, 0xF1) else 16)
         assert packet[-1] == family << 4
 
-        if family == 0x05:
+        if (family, operation) == (0x05, 0xF0):
             self.logged_in = packet[3:7] == self.password
-            self.reply([0x05, 0xF0, int(self.logged_in), *packet[3:7], 1])
+            self.reply([0x05, 0xF0, int(self.logged_in), *packet[3:7], int(self.protected)])
         elif (family, operation) == (0x02, 0x0F):
             self.reply([0x02, 0xF0, int(self.auto), self.level, self.mode])
-        elif not self.logged_in:
+        elif self.protected and not self.logged_in:
             return
         elif (family, operation) == (0x01, 0x0F):
             self.clock = packet[2:10]
@@ -70,6 +74,18 @@ class FakeLamp:
             if self.drop_link_after_schedule_write:
                 self.drop_link_after_schedule_write = False
                 self.is_connected = False
+        elif (family, operation) in ((0x05, 0x0F), (0x06, 0xF2)):
+            if not self.ignore_lock_writes:
+                if family == 0x05:
+                    self.password = packet[3:7]
+                else:
+                    self.protected = packet[7] == 1
+            if self.drop_link_after_lock_write:
+                self.drop_link_after_lock_write = False
+                self.is_connected = False
+            elif self.lock_result is not None:
+                # The real lamp also echoes the packet, password included.
+                self.reply([family, operation, self.lock_result, *packet[3:7]])
         else:
             raise AssertionError(f"Unexpected packet {packet.hex()}")
 

@@ -9,6 +9,9 @@ No extra BLE health-check connections are created.
 
 A schedule edit holds the lock from its first read until the previous Auto,
 level and mode are back, so no other command can run in between.
+
+The lock and password commands are checked by logging in again on a new
+connection, because the login reply is the only place the lamp reports them.
 """
 
 from __future__ import annotations
@@ -44,6 +47,7 @@ from .protocol import (
     build_init_packet,
     clock_packet,
     is_clock_request,
+    lock_packet,
     parse_login_response,
     parse_schedule_reply,
     parse_status,
@@ -51,6 +55,7 @@ from .protocol import (
     schedule_read_packet,
     schedule_reply_mode,
     schedule_write_packet,
+    set_password_packet,
     status_packet,
 )
 
@@ -75,6 +80,10 @@ SCHEDULE_READ_ATTEMPTS = 3
 SCHEDULE_SETTLE_DELAY = 0.5
 # Waits before each try to put back the state from before a schedule write.
 RESTORE_DELAYS = (0, 2, 5, 10)
+# Waits before each try to log in again after a lock or password command.
+RELOGIN_DELAYS = (0, 2, 5)
+# The connection stays open this long, so the lamp can save a new password.
+PASSWORD_SETTLE_DELAY = 2
 
 
 def _utcnow() -> datetime:
@@ -106,10 +115,13 @@ class ArcadiaBleTransport:
         self._client: BleakClientWithServiceCache | None = None
         self._lock = asyncio.Lock()
         self._status_event = asyncio.Event()
+        self._password = password
         self._init_packet = build_init_packet(password)
         self._login_event = asyncio.Event()
         self._login_accepted: bool | None = None
         self._login_protected = False
+        # Kept between connections. None until the lamp has reported it.
+        self._protected: bool | None = None
         self._clock = clock
         self._clock_task: asyncio.Task | None = None
         self._last_clock_sync: float | None = None
@@ -142,6 +154,11 @@ class ArcadiaBleTransport:
     def connected(self) -> bool:
         client = self._client
         return bool(client is not None and client.is_connected)
+
+    @property
+    def protected(self) -> bool | None:
+        """Return whether the lamp asks for its password, or None if unknown."""
+        return self._protected
 
     @property
     def health_state(self) -> str:
@@ -308,6 +325,99 @@ class ArcadiaBleTransport:
                 return previous
             finally:
                 self._mark_activity()
+
+    async def async_set_lock(self, enabled: bool) -> None:
+        """Turn password protection on or off. The password stays the same."""
+        async with self._lock:
+            client = await self._prepare_command()
+            try:
+                # An unlocked lamp can still refuse a wrong password. Locking it
+                # would then shut Home Assistant out.
+                if enabled and self._login_accepted is False:
+                    raise ArcadiaError("password_rejected")
+                self._protected = None
+                await self._send(client, lock_packet(enabled))
+                await asyncio.sleep(COMMAND_SETTLE_DELAY)
+                await self._login_again()
+                if self._login_blocked:
+                    raise ArcadiaError("password_rejected")
+                if self._protected is not enabled:
+                    raise ArcadiaError("change_not_confirmed")
+            finally:
+                self._mark_activity()
+
+    async def async_set_password(self, password: str) -> None:
+        """Set a new password. The lamp must be locked, as in the official app.
+
+        Without a clear answer the lamp can hold either password, so the new one
+        is tried first and then the old one.
+        """
+        packet = set_password_packet(password)
+        async with self._lock:
+            client = await self._prepare_command()
+            previous = self._password
+            confirmed = False
+            try:
+                # An unlocked lamp might accept any password, so the change
+                # could not be checked.
+                if not (self._login_accepted and self._login_protected):
+                    raise ArcadiaError("password_needs_lock")
+                self._protected = None
+                try:
+                    await self._send(client, packet)
+                except ArcadiaError:
+                    # It may have arrived all the same, so still check.
+                    _LOGGER.debug("The password command may not have been sent")
+                await asyncio.sleep(PASSWORD_SETTLE_DELAY)
+
+                self._use_password(password)
+                if not await self._login_again():
+                    raise ArcadiaError("password_not_confirmed")
+                # An unprotected lamp might accept any password.
+                confirmed = self._login_accepted is True and self._login_protected
+                if confirmed:
+                    return
+                self._use_password(previous)
+                if (
+                    password != previous
+                    and await self._login_again()
+                    and self._login_accepted
+                    and self._login_protected
+                ):
+                    raise ArcadiaError("password_not_changed")
+                raise ArcadiaError("password_not_confirmed")
+            finally:
+                if not confirmed:
+                    self._use_password(previous)
+                self._mark_activity()
+
+    def _use_password(self, password: str) -> None:
+        self._password = password
+        self._init_packet = build_init_packet(password)
+
+    async def _login_again(self) -> bool:
+        """Log in on a new connection and return True when the lamp answered.
+
+        This also runs while the integration stops, because a password change
+        must not be left unchecked. The stop waits for the lock.
+        """
+        for delay in RELOGIN_DELAYS:
+            if delay:
+                await asyncio.sleep(delay)
+            await self._disconnect_intentionally("login check")
+            try:
+                await self._connect_and_init()
+            except Exception as exc:  # noqa: BLE001
+                _LOGGER.debug("Could not log in again yet: %r", exc)
+                continue
+            if self._login_accepted is not None:
+                return True
+        if not self.connected:
+            await self._disconnect_after_error(preserve_health_state=True)
+            if not self._temporary_mode and not self._stopping:
+                self._set_health_state("reconnecting", force_notify=True)
+                self._schedule_reconnect()
+        return False
 
     async def _prepare_command(self) -> BleakClientWithServiceCache:
         """Return a client that may be sent commands. The lock must be held."""
@@ -790,7 +900,8 @@ class ArcadiaBleTransport:
                     "[%s] BLE WRITE attempt=%d packet=%s",
                     self.address,
                     attempt + 1,
-                    pkt.hex(),
+                    # Family 6 can hold a new password, so never log it.
+                    "hidden" if pkt[0] in (0x05, 0x06) else pkt.hex(),
                 )
                 await asyncio.wait_for(
                     client.write_gatt_char(
@@ -1029,12 +1140,22 @@ class ArcadiaBleTransport:
             login = parse_login_response(data)
             if login is not None:
                 self._login_accepted, self._login_protected = login
+                self._protected = self._login_protected
                 _LOGGER.debug(
                     "[%s] Login reply: accepted=%s, protection=%s",
                     self.address,
                     *login,
                 )
                 self._login_event.set()
+
+        if data and data[0] in (0x05, 0x06):
+            # These may echo the password, so only log the command and the result.
+            _LOGGER.debug(
+                "[%s] Reply to %s: %s",
+                self.address,
+                data[:2].hex(),
+                "accepted" if data[2:3] == b"\x01" else "not accepted",
+            )
             return
 
         if is_clock_request(data):

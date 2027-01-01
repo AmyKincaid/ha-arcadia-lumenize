@@ -43,6 +43,12 @@ from .protocol import (
 
 CONF_MODE = "mode"
 CONF_POINTS = "points"
+CONF_NEW_PASSWORD = "new_password"
+CONF_REPEAT_PASSWORD = "repeat_password"
+
+PASSWORD_SELECTOR = selector.TextSelector(
+    selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+)
 
 # Product names are the same in every language, so they are set here directly.
 LAMP_TYPE_OPTIONS = [
@@ -368,10 +374,10 @@ class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
         self,
         user_input: dict | None = None,
     ) -> FlowResult:
-        """Choose between the settings and the schedules on the lamp."""
+        """Choose between the settings, the schedules and the lamp password."""
         return self.async_show_menu(
             step_id="init",
-            menu_options=["settings", "edit_schedule"],
+            menu_options=["settings", "edit_schedule", "set_password"],
         )
 
     @property
@@ -484,6 +490,47 @@ class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
             ),
             errors=errors,
             description_placeholders={"mode": self._schedule_name, **placeholders},
+        )
+
+    async def async_step_set_password(
+        self,
+        user_input: dict | None = None,
+    ) -> FlowResult:
+        """Set a new password on the lamp and save it once the lamp accepts it."""
+        errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
+
+        if user_input is not None:
+            try:
+                password = normalize_password(user_input[CONF_NEW_PASSWORD])
+            except ValueError:
+                errors[CONF_NEW_PASSWORD] = "invalid_password"
+            else:
+                if user_input[CONF_REPEAT_PASSWORD].strip() != password:
+                    errors[CONF_REPEAT_PASSWORD] = "password_mismatch"
+
+            if not errors:
+                try:
+                    await self._device.async_set_password(password)
+                except (ArcadiaError, ScheduleError) as exc:
+                    errors["base"], placeholders = _error_details(exc)
+                else:
+                    return self.async_create_entry(
+                        title="",
+                        data={**self._config_entry.options, CONF_PASSWORD: password},
+                    )
+
+        # The passwords are never filled in again after an error.
+        return self.async_show_form(
+            step_id="set_password",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_NEW_PASSWORD): PASSWORD_SELECTOR,
+                    vol.Required(CONF_REPEAT_PASSWORD): PASSWORD_SELECTOR,
+                }
+            ),
+            errors=errors,
+            description_placeholders=placeholders,
         )
 
     async def async_step_settings(

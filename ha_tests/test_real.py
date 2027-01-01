@@ -27,6 +27,7 @@ def env(hass, enable_custom_integrations):
          patch(T+".light.bluetooth_component.async_scanner_count",return_value=1), \
          patch(T+".transport.SLOT_RELEASE_DELAY",0), \
          patch(T+".transport.COMMAND_SETTLE_DELAY",0), \
+         patch(T+".transport.PASSWORD_SETTLE_DELAY",0), \
          patch(T+".transport.SCHEDULE_SETTLE_DELAY",0), \
          patch(T+".device.bluetooth.async_address_present",return_value=True), \
          patch(T+".device.bluetooth.async_last_service_info",return_value=None):
@@ -49,7 +50,7 @@ async def test_existing_light_then_options(hass, env):
     assert errs and "ble_status" in errs[0].entity_id
     for bad in ("123","abcd"):
         f=await hass.config_entries.options.async_init(e.entry_id)
-        assert f["type"]=="menu" and f["menu_options"]==["settings","edit_schedule"]
+        assert f["type"]=="menu" and f["menu_options"]==["settings","edit_schedule","set_password"]
         f=await hass.config_entries.options.async_configure(f["flow_id"],{"next_step_id":"settings"})
         r=await hass.config_entries.options.async_configure(f["flow_id"],{"password":bad,"connection_mode":"persistent","status_polling":False,"status_poll_interval":30})
         assert r["type"]=="form" and r["errors"]=={"password":"invalid_password"}
@@ -64,6 +65,7 @@ async def test_existing_light_then_options(hass, env):
     devs=dr.async_entries_for_config_entry(dr.async_get(hass),e.entry_id)
     assert [d.manufacturer for d in devs]==["Arcadia / LumenIZE"]
     assert [d.model for d in devs]==["LumenIZE Pro T5 UVB"]
+    assert [d.configuration_url for d in devs]==[f"homeassistant://config/integrations/integration/{D}"]
     assert await hass.config_entries.async_unload(e.entry_id)
 
 @pytest.mark.parametrize("src",[SOURCE_USER,SOURCE_BLUETOOTH])
@@ -116,7 +118,7 @@ async def start(hass, **options):
     return e
 
 def entity(hass, domain):
-    ids=[i for i in hass.states.async_entity_ids(domain) if "t5" in i]
+    ids=[i for i in hass.states.async_entity_ids(domain) if "t5" in i and not i.endswith("password_lock")]
     assert len(ids)==1
     return ids[0]
 
@@ -125,7 +127,7 @@ async def test_entities_and_ids(hass, env):
     e=await start(hass)
     ids={x.unique_id for x in er.async_entries_for_config_entry(er.async_get(hass),e.entry_id)}
     M=A.replace(":","_")
-    assert {f"arcadia_lumenize_{M}",f"{M}_ble_status",f"{M}_ble_connected",f"{M}_auto",f"{M}_schedule"}<=ids
+    assert {f"arcadia_lumenize_{M}",f"{M}_ble_status",f"{M}_ble_connected",f"{M}_auto",f"{M}_schedule",f"{M}_password_lock"}<=ids
     assert hass.states.get(entity(hass,"light")).state=="on"
     assert hass.states.get(entity(hass,"switch")).state=="off"
     assert hass.states.get(entity(hass,"switch")).attributes["friendly_name"]=="T5 Auto"
@@ -271,6 +273,33 @@ async def test_new_labels(hass, env, lang, auto, schedule):
     assert (n[P+"entity.switch.auto.name"],n[P+"entity.select.schedule.name"])==(auto,schedule)
     for category,key in (("services","services.set_schedule.fields.points.name"),("exceptions","exceptions.schedule_empty.message"),("options","options.step.init.menu_options.edit_schedule"),("options","options.step.review_schedule.submit"),("selector","selector.schedule_points.fields.percent.name")):
         assert P+key in await async_get_translations(hass,lang,category,[D])
+
+async def test_password_lock(hass, env):
+    e=await start(hass); lamp=env[-1]; sw="switch.t5_password_lock"
+    assert hass.states.get(sw).state=="on"
+    for service,protected,shown in (("turn_off",False,"off"),("turn_on",True,"on")):
+        await hass.services.async_call("switch",service,{"entity_id":sw},blocking=True)
+        assert lamp.protected is protected and hass.states.get(sw).state==shown
+    assert lamp.password==bytes([5,8,2,9])
+    assert await hass.config_entries.async_unload(e.entry_id)
+
+async def test_set_password_form(hass, env):
+    e=await start(hass); lamp=env[-1]; before=dict(e.options); o=hass.config_entries.options
+    f=await o.async_init(e.entry_id)
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"set_password"})
+    for new,repeat,errors in (("12","12",{"new_password":"invalid_password"}),("0417","0418",{"repeat_password":"password_mismatch"})):
+        f=await o.async_configure(f["flow_id"],{"new_password":new,"repeat_password":repeat})
+        assert f["errors"]==errors and lamp.sent(5,0x0F)==[]
+    lamp.ignore_lock_writes=True
+    f=await o.async_configure(f["flow_id"],{"new_password":"0417","repeat_password":"0417"})
+    assert f["errors"]=={"base":"password_not_changed"} and dict(e.options)==before
+    lamp.ignore_lock_writes=False
+    f=await o.async_configure(f["flow_id"],{"new_password":"0417","repeat_password":"0417"})
+    assert f["type"]=="create_entry" and dict(e.options)=={**before,"password":"0417"}
+    await hass.async_block_till_done(wait_background_tasks=False); await asyncio.sleep(.1)
+    assert lamp.password==bytes([0,4,1,7]) and lamp.logged_in
+    assert not [s for s in hass.states.async_all("sensor") if s.state=="password_rejected"]
+    assert await hass.config_entries.async_unload(e.entry_id)
 
 def test_action_description():
     from pathlib import Path

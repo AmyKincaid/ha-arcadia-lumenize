@@ -39,6 +39,9 @@
     "switch": {
       "auto": {
         "name": "Auto"
+      },
+      "password_lock": {
+        "name": "Password lock"
       }
     }
   },
@@ -91,21 +94,22 @@
     "step": {
       "init": {
         "title": "Arcadia / LumenIZE BLE",
-        "description": "Change the connection settings, or edit a schedule stored on the lamp.",
+        "description": "Change the connection settings, edit a schedule stored on the lamp, or set the lamp password.",
         "menu_options": {
-          "settings": "Settings",
-          "edit_schedule": "Edit schedule"
+          "settings": "Connection and saved password",
+          "edit_schedule": "Edit schedule",
+          "set_password": "Change the password on the lamp"
         }
       },
       "settings": {
-        "title": "Arcadia / LumenIZE BLE",
+        "title": "Connection and saved password",
         "description": "Select connection mode and polling settings. IMPORTANT: Polling settings only take effect in temporary mode. Interval is in seconds (valid: {min_interval}-{max_interval}).",
         "data": {
           "lamp_type": "Lamp type",
           "connection_mode": "BLE connection mode",
           "status_polling": "Actively poll status (temporary mode only)",
           "status_poll_interval": "Polling interval in seconds ({min_interval}-{max_interval}, temporary mode only)",
-          "password": "Lamp password (4 digits)"
+          "password": "Password saved in Home Assistant (4 digits)"
         },
         "data_description": {
           "password": "Only change this if you have set a custom password on your lamp. Not all lamps support custom passwords; otherwise leave the default 1234. This setting does not change the lamp's password."
@@ -133,6 +137,15 @@
           "points": "Points"
         },
         "submit": "Write to lamp"
+      },
+      "set_password": {
+        "title": "Change the password on the lamp",
+        "description": "This changes the password on the lamp itself and saves it here. The Password lock switch must be on. Close the LumenIZE app first, and write the password down: other phones will need it. Checking the new password can take a few minutes if the connection is poor.",
+        "data": {
+          "new_password": "New password (4 digits)",
+          "repeat_password": "Repeat the new password"
+        },
+        "submit": "Change password on lamp"
       }
     },
     "error": {
@@ -146,12 +159,16 @@
       "schedule_unknown_level": "The point at {value} has a level that cannot be shown as a percentage here. Use the get_schedule and set_schedule actions for this schedule",
       "lamp_not_loaded": "This lamp is not set up or not loaded",
       "lamp_unreachable": "Could not connect to the lamp. Check that it is powered and that the LumenIZE app is closed",
-      "password_rejected": "The lamp rejected the password. Check it in the integration options",
+      "password_rejected": "The lamp rejected the password saved in Home Assistant. If it was changed in the LumenIZE app, enter the new one under Configure > Connection and saved password",
       "schedule_read_failed": "The lamp did not return a complete schedule",
       "schedule_mismatch": "The lamp returned a different schedule from the one that was sent. Previous schedule: {previous}",
       "schedule_not_confirmed": "The new schedule could not be confirmed, so the lamp may hold either one. Previous schedule: {previous}",
       "restore_failed": "The schedule was sent, but the earlier Auto, level and mode could not be restored. Check the lamp now. Previous schedule: {previous}",
-      "no_status": "The lamp did not report its status"
+      "no_status": "The lamp did not report its status",
+      "password_mismatch": "The passwords are not the same",
+      "password_not_changed": "The lamp kept its old password",
+      "password_not_confirmed": "The new password could not be confirmed, so the lamp may hold either the old or the new one. If Home Assistant can no longer log in, enter the new password under Configure > Connection and saved password",
+      "password_needs_lock": "Turn on the Password lock switch first. The password can only be changed while the lamp is locked"
     }
   },
   "selector": {
@@ -213,7 +230,7 @@
       "message": "Could not connect to the lamp. Check that it is powered and that the LumenIZE app is closed"
     },
     "password_rejected": {
-      "message": "The lamp rejected the password. Check it in the integration options"
+      "message": "The lamp rejected the password saved in Home Assistant. If it was changed in the LumenIZE app, enter the new one under Configure > Connection and saved password"
     },
     "schedule_read_failed": {
       "message": "The lamp did not return a complete schedule"
@@ -226,6 +243,15 @@
     },
     "restore_failed": {
       "message": "The schedule was sent, but the earlier Auto, level and mode could not be restored. Check the lamp now. Previous schedule: {previous}"
+    },
+    "password_not_changed": {
+      "message": "The lamp kept its old password"
+    },
+    "password_not_confirmed": {
+      "message": "The new password could not be confirmed, so the lamp may hold either the old or the new one. If Home Assistant can no longer log in, enter the new password under Configure > Connection and saved password"
+    },
+    "password_needs_lock": {
+      "message": "Turn on the Password lock switch first. The password can only be changed while the lamp is locked"
     }
   },
   "services": {

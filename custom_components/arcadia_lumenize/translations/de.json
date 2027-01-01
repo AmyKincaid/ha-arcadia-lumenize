@@ -39,6 +39,9 @@
     "switch": {
       "auto": {
         "name": "Auto"
+      },
+      "password_lock": {
+        "name": "Passwortsperre"
       }
     }
   },
@@ -91,21 +94,22 @@
     "step": {
       "init": {
         "title": "Arcadia / LumenIZE BLE",
-        "description": "Ändere die Verbindungseinstellungen oder bearbeite einen auf der Lampe gespeicherten Zeitplan.",
+        "description": "Ändere die Verbindungseinstellungen, bearbeite einen auf der Lampe gespeicherten Zeitplan oder lege das Passwort der Lampe fest.",
         "menu_options": {
-          "settings": "Einstellungen",
-          "edit_schedule": "Zeitplan bearbeiten"
+          "settings": "Verbindung und gespeichertes Passwort",
+          "edit_schedule": "Zeitplan bearbeiten",
+          "set_password": "Passwort auf der Lampe ändern"
         }
       },
       "settings": {
-        "title": "Arcadia / LumenIZE BLE",
+        "title": "Verbindung und gespeichertes Passwort",
         "description": "Wähle Verbindungsmodus und Polling-Einstellungen. WICHTIG: Polling-Einstellungen haben nur im temporären Modus eine Wirkung. Intervall in Sekunden (gültig: {min_interval}-{max_interval}).",
         "data": {
           "lamp_type": "Lampentyp",
           "connection_mode": "BLE-Verbindungsmodus",
           "status_polling": "Status aktiv pollen (nur temporärer Modus)",
           "status_poll_interval": "Polling-Intervall in Sekunden ({min_interval}-{max_interval}, nur temporärer Modus)",
-          "password": "Passwort der Lampe (4 Ziffern)"
+          "password": "In Home Assistant gespeichertes Passwort (4 Ziffern)"
         },
         "data_description": {
           "password": "Ändere dieses Feld nur, wenn du für deine Lampe ein eigenes Passwort vergeben hast. Nicht alle Lampen unterstützen eigene Passwörter; lasse ansonsten den Standardwert 1234 unverändert. Diese Einstellung ändert nicht das Passwort der Lampe."
@@ -133,6 +137,15 @@
           "points": "Punkte"
         },
         "submit": "Auf die Lampe schreiben"
+      },
+      "set_password": {
+        "title": "Passwort auf der Lampe ändern",
+        "description": "Dies ändert das Passwort auf der Lampe selbst und speichert es hier. Die Passwortsperre muss eingeschaltet sein. Schließe zuerst die LumenIZE-App und notiere dir das Passwort: Andere Telefone benötigen es. Die Prüfung des neuen Passworts kann bei schlechter Verbindung einige Minuten dauern.",
+        "data": {
+          "new_password": "Neues Passwort (4 Ziffern)",
+          "repeat_password": "Neues Passwort wiederholen"
+        },
+        "submit": "Passwort auf der Lampe ändern"
       }
     },
     "error": {
@@ -146,12 +159,16 @@
       "schedule_unknown_level": "Der Punkt um {value} hat einen Wert, der hier nicht in Prozent angezeigt werden kann. Verwende für diesen Zeitplan die Aktionen get_schedule und set_schedule",
       "lamp_not_loaded": "Diese Lampe ist nicht eingerichtet oder nicht geladen",
       "lamp_unreachable": "Keine Verbindung zur Lampe. Prüfe, ob sie Strom hat und die LumenIZE-App geschlossen ist",
-      "password_rejected": "Die Lampe hat das Passwort abgelehnt. Prüfe es in den Optionen der Integration",
+      "password_rejected": "Die Lampe hat das in Home Assistant gespeicherte Passwort abgelehnt. Wenn es in der LumenIZE-App geändert wurde, gib das neue unter Konfigurieren > Verbindung und gespeichertes Passwort ein",
       "schedule_read_failed": "Die Lampe hat keinen vollständigen Zeitplan zurückgegeben",
       "schedule_mismatch": "Die Lampe hat einen anderen Zeitplan zurückgegeben als gesendet wurde. Vorheriger Zeitplan: {previous}",
       "schedule_not_confirmed": "Der neue Zeitplan konnte nicht bestätigt werden, auf der Lampe kann der alte oder der neue gespeichert sein. Vorheriger Zeitplan: {previous}",
       "restore_failed": "Der Zeitplan wurde gesendet, aber Auto, Helligkeit und Modus konnten nicht wiederhergestellt werden. Prüfe die Lampe jetzt. Vorheriger Zeitplan: {previous}",
-      "no_status": "Die Lampe hat ihren Status nicht gemeldet"
+      "no_status": "Die Lampe hat ihren Status nicht gemeldet",
+      "password_mismatch": "Die Passwörter stimmen nicht überein",
+      "password_not_changed": "Die Lampe hat ihr altes Passwort behalten",
+      "password_not_confirmed": "Das neue Passwort konnte nicht bestätigt werden, auf der Lampe kann das alte oder das neue gespeichert sein. Wenn sich Home Assistant nicht mehr anmelden kann, gib das neue Passwort unter Konfigurieren > Verbindung und gespeichertes Passwort ein",
+      "password_needs_lock": "Schalte zuerst die Passwortsperre ein. Das Passwort kann nur geändert werden, solange die Lampe gesperrt ist"
     }
   },
   "selector": {
@@ -213,7 +230,7 @@
       "message": "Keine Verbindung zur Lampe. Prüfe, ob sie Strom hat und die LumenIZE-App geschlossen ist"
     },
     "password_rejected": {
-      "message": "Die Lampe hat das Passwort abgelehnt. Prüfe es in den Optionen der Integration"
+      "message": "Die Lampe hat das in Home Assistant gespeicherte Passwort abgelehnt. Wenn es in der LumenIZE-App geändert wurde, gib das neue unter Konfigurieren > Verbindung und gespeichertes Passwort ein"
     },
     "schedule_read_failed": {
       "message": "Die Lampe hat keinen vollständigen Zeitplan zurückgegeben"
@@ -226,6 +243,15 @@
     },
     "restore_failed": {
       "message": "Der Zeitplan wurde gesendet, aber Auto, Helligkeit und Modus konnten nicht wiederhergestellt werden. Prüfe die Lampe jetzt. Vorheriger Zeitplan: {previous}"
+    },
+    "password_not_changed": {
+      "message": "Die Lampe hat ihr altes Passwort behalten"
+    },
+    "password_not_confirmed": {
+      "message": "Das neue Passwort konnte nicht bestätigt werden, auf der Lampe kann das alte oder das neue gespeichert sein. Wenn sich Home Assistant nicht mehr anmelden kann, gib das neue Passwort unter Konfigurieren > Verbindung und gespeichertes Passwort ein"
+    },
+    "password_needs_lock": {
+      "message": "Schalte zuerst die Passwortsperre ein. Das Passwort kann nur geändert werden, solange die Lampe gesperrt ist"
     }
   },
   "services": {

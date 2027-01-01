@@ -13,6 +13,7 @@ This integration adds local Bluetooth support for Arcadia / LumenIZE LED bar dev
 - `Schedule` picker for the seven modes in the LumenIZE app
 - Reading and editing the five custom schedules
 - Keeps the lamp clock in step with Home Assistant
+- `Password lock` switch and setting the lamp password, like the padlock in the app
 - Auto-discovery via Bluetooth when the device is connectable
 - Manual setup using the device Bluetooth MAC address
 
@@ -54,11 +55,11 @@ If the device is not discovered automatically, enter the Bluetooth MAC address m
 
 ### Lamp type
 
-Choose LumenIZE LED Bar or LumenIZE Pro T5 UVB during setup or later under Configure > Settings. For discovered lamps, the type is preselected from the Bluetooth name (`Arcadia1` for the LED Bar, `Arcadia2` for the Pro T5) and can be changed. This only sets the model shown in Home Assistant.
+Choose LumenIZE LED Bar or LumenIZE Pro T5 UVB during setup or later under Configure > Connection and saved password. For discovered lamps, the type is preselected from the Bluetooth name (`Arcadia1` for the LED Bar, `Arcadia2` for the Pro T5) and can be changed. This only sets the model shown in Home Assistant.
 
 ### Lamp password
 
-The four-digit lamp password setting is available during setup and later under Settings > Devices & Services > Arcadia LumenIZE > Configure > Settings. Not all lamps support custom passwords. Leave the default `1234` unchanged unless you have set a custom password for the lamp in the LumenIZE app. This setting must match the lamp's password; it does not change the password on the lamp. If a protected lamp refuses it, the `BLE status` sensor shows `password_rejected` and no commands are sent.
+The four-digit lamp password setting is available during setup and later under Settings > Devices & Services > Arcadia LumenIZE > Configure > Connection and saved password. Not all lamps support custom passwords. Leave the default `1234` unchanged unless you have set a custom password for the lamp in the LumenIZE app. This setting must match the lamp's password; it does not change the password on the lamp. To change that, see [Password lock](#password-lock). If a protected lamp refuses it, the `BLE status` sensor shows `password_rejected` and no commands are sent.
 
 ### Connection mode option
 
@@ -99,6 +100,10 @@ Disadvantages:
 The lamp's Bluetooth controller appears to require a very good and stable Bluetooth connection. With insufficient signal quality or interference, the connection can drop and the lamp may no longer be discoverable over Bluetooth. In that situation, briefly disconnect the lamp from power and reconnect it to reset the Bluetooth controller.
 
 If this happens repeatedly while using `Persistent (always connected)`, switch the device to `Temporary (connect on command)` in the integration options. Also check the Bluetooth adapter's placement, range, and possible sources of interference.
+
+### Link on the device page
+
+The link to visit the device on its device page opens the Arcadia LumenIZE integration page. Select **Configure** there to change the settings, edit a schedule or set the lamp password.
 
 ## Auto and schedules
 
@@ -160,6 +165,17 @@ When Auto reaches a point set to 50%, the light entity therefore shows about 72%
 
 The lamp clock is set to Home Assistant's local time after each login, when the lamp asks for it, and every hour while connected.
 
+## Password lock
+
+> The lock command comes from [bini74/lumenize](https://github.com/bini74/lumenize). The command for setting a password comes from the LumenIZE Android app 1.1.4. Locking, unlocking and setting a password are confirmed on one Pro T5.
+
+- The **Password lock** switch does the same as a quick tap on the padlock in the app. On means the lamp asks for its password. The password itself does not change.
+- **Configure > Change the password on the lamp** does the same as holding the padlock: it sets a new four-digit password on the lamp. As in the app, the lock must be on. Home Assistant saves the password once the lamp has accepted it.
+
+The lock only affects other phones and apps. Home Assistant logs in with the saved password, so everyone who can use the lamp there can still control it. The switch shows what the lamp reported at the last login. It is unknown for lamps that do not answer a login, and a change made in the app shows up after the next connection.
+
+After each command, Home Assistant disconnects and logs in again to check the result, so it takes a few seconds or longer. The lamp will not be locked if it refuses the saved password, because that would shut Home Assistant out. If a new password cannot be confirmed, the lamp may hold either the old or the new one, and Home Assistant keeps the old one. If it can no longer log in, enter the new password under **Configure > Connection and saved password**.
+
 ## Supported Devices
 
 - Arcadia LumenIZE Jungle Dawn LED Bar
@@ -185,7 +201,7 @@ The integration is implemented as a Home Assistant custom component in `custom_c
 - `errors.py` contains the translated errors.
 - `device.py` contains the device model, command semantics, state, diagnostics, and status polling.
 - `light.py` exposes the controllable Home Assistant `light` entity.
-- `switch.py` exposes the `Auto` switch.
+- `switch.py` exposes the `Auto` and `Password lock` switches.
 - `select.py` exposes the schedule picker.
 - `services.py` and `services.yaml` provide the schedule actions.
 - `sensor.py` exposes diagnostic sensors such as status, timestamps, RSSI, and the last error.

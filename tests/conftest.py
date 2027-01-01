@@ -188,3 +188,4 @@ helpers_platform.AddEntitiesCallback = object
 helpers_update_coordinator.DataUpdateCoordinator = DataUpdateCoordinator
 data_entry_flow.FlowResult = object
 const.STATE_ON = "on"
+const.EntityCategory = types.SimpleNamespace(CONFIG="config", DIAGNOSTIC="diagnostic")

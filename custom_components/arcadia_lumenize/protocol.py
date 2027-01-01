@@ -50,6 +50,18 @@ def parse_login_response(data: bytes) -> tuple[bool, bool] | None:
         return None
     return data[2] == 1, data[7] == 1
 
+def lock_packet(enabled: bool) -> bytes:
+    """Return the packet that turns password protection on or off."""
+    return bytes([0x06, 0xF2, *([0x00] * 5), int(enabled), *([0x00] * 7), 0x60])
+
+def set_password_packet(password: str) -> bytes:
+    """Return the packet that sets a new password on a locked lamp.
+
+    05 F1 and 06 F1 look similar, but only check the current password.
+    """
+    digits = [int(digit) for digit in normalize_password(password)]
+    return bytes([0x05, 0x0F, 0x00, *digits, *([0x00] * 8), 0x50])
+
 def brightness_packet(brightness_pct: int, mode: int = DEFAULT_MANUAL_MODE) -> bytes:
     """Return the 16-byte packet that sets manual brightness (0-100)."""
     b = max(0, min(100, brightness_pct))
