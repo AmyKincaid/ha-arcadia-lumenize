@@ -23,6 +23,7 @@ class FakeTransport:
         health_cb=None,
         connection_mode=const_module.DEFAULT_CONNECTION_MODE,
         password=const_module.DEFAULT_PASSWORD,
+        clock=None,
     ):
         self.hass = hass
         self.address = address
@@ -51,6 +52,9 @@ class FakeTransport:
         return True
 
     # helper to simulate incoming notification
+    def scheduled_level(self, mode):
+        return None
+
     def simulate_notification(self, data: bytearray):
         self._notification_cb(data)
 

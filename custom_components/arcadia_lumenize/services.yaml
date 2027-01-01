@@ -1,0 +1,28 @@
+get_schedule:
+  fields:
+    config_entry_id: &config_entry_id
+      required: true
+      selector:
+        config_entry:
+          integration: arcadia_lumenize
+    mode: &mode
+      required: true
+      example: Custom Schedule 1
+      selector:
+        select:
+          options:
+            - Custom Schedule 1
+            - Custom Schedule 2
+            - Custom Schedule 3
+            - Custom Schedule 4
+            - Custom Schedule 5
+
+set_schedule:
+  fields:
+    config_entry_id: *config_entry_id
+    mode: *mode
+    points:
+      required: true
+      example: '[{"time": "08:00", "percent": 50}, {"time": "20:00", "percent": 0}]'
+      selector:
+        object:

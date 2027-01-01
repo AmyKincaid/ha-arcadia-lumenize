@@ -75,3 +75,31 @@ async def test_light_updates_and_commands(monkeypatch):
     # test async_turn_off
     await light.async_turn_off()
     assert light._attr_is_on is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("command", "reported_is_on"),
+    [("async_turn_on", False), ("async_turn_off", True)],
+)
+async def test_light_commands_preserve_newer_device_state(
+    monkeypatch, command, reported_is_on
+):
+    fake = FakeDevice()
+    light = ArcadiaBLELight(fake, "Test Light")
+    monkeypatch.setattr(light, "async_write_ha_state", lambda: None, raising=False)
+    fake.register_callback(light._device_update)
+
+    async def command_with_newer_update(*args):
+        fake.is_on = reported_is_on
+        fake.brightness = 77
+        for cb in list(fake._callbacks):
+            cb()
+        await asyncio.sleep(0)
+        return True
+
+    monkeypatch.setattr(fake, command, command_with_newer_update)
+    await getattr(light, command)()
+
+    assert light._attr_is_on is reported_is_on
+    assert light._attr_brightness == 77

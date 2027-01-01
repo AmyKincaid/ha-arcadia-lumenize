@@ -30,6 +30,19 @@
       "ble_advertising": {
         "name": "BLE sichtbar"
       }
+    },
+    "select": {
+      "schedule": {
+        "name": "Zeitplan"
+      }
+    },
+    "switch": {
+      "auto": {
+        "name": "Auto"
+      },
+      "password_lock": {
+        "name": "Passwortsperre"
+      }
     }
   },
   "config": {
@@ -80,22 +93,118 @@
   "options": {
     "step": {
       "init": {
-        "title": "Arcadia / LumenIZE BLE",
-        "description": "Wähle Verbindungsmodus und Polling-Einstellungen. WICHTIG: Polling-Einstellungen haben nur im temporären Modus eine Wirkung. Intervall in Sekunden (gültig: {min_interval}-{max_interval}).",
+        "title": "Arcadia LumenIZE Lampe verwalten",
+        "description": "Was möchtest du verwalten?",
+        "menu_options": {
+          "settings": "Einstellungen",
+          "edit_schedule": "Zeitpläne",
+          "set_password": "Passwort"
+        }
+      },
+      "settings": {
+        "title": "Einstellungen",
+        "description": "Wähle, wie sich Home Assistant mit der Lampe verbindet.",
         "data": {
           "lamp_type": "Lampentyp",
-          "connection_mode": "BLE-Verbindungsmodus",
-          "status_polling": "Status aktiv pollen (nur temporärer Modus)",
-          "status_poll_interval": "Polling-Intervall in Sekunden ({min_interval}-{max_interval}, nur temporärer Modus)",
-          "password": "Passwort der Lampe (4 Ziffern)"
+          "connection_mode": "Verbindung",
+          "status_polling": "Lampe regelmäßig abfragen",
+          "status_poll_interval": "Sekunden zwischen den Abfragen"
         },
         "data_description": {
-          "password": "Ändere dieses Feld nur, wenn du für deine Lampe ein eigenes Passwort vergeben hast. Nicht alle Lampen unterstützen eigene Passwörter; lasse ansonsten den Standardwert 1234 unverändert. Diese Einstellung ändert nicht das Passwort der Lampe."
+          "status_polling": "Nur bei temporärer Verbindung. Zeigt Änderungen, die außerhalb von Home Assistant gemacht wurden.",
+          "status_poll_interval": "{min_interval} bis {max_interval} Sekunden."
         }
+      },
+      "edit_schedule": {
+        "title": "Zeitpläne",
+        "description": "Schließe die LumenIZE-App und wähle dann einen Zeitplan.\n\nKopierter Zeitplan: {copied}",
+        "data": {
+          "mode": "Zeitplan"
+        }
+      },
+      "schedule_action": {
+        "title": "Zeitplan",
+        "description": "**{mode}**\n\n{points}",
+        "menu_options": {
+          "schedule_points": "Bearbeiten",
+          "copy_schedule": "Kopieren",
+          "paste_schedule": "Kopierten Zeitplan einfügen",
+          "clear_schedule": "Leeren",
+          "cancel_schedule": "Abbrechen"
+        }
+      },
+      "paste_schedule": {
+        "title": "Zeitplan einfügen",
+        "description": "Dies ersetzt {mode} durch die Kopie von {copied}.\n\n**Aktueller Zeitplan**\n\n{points}\n\n**Neuer Zeitplan**\n\n{new_points}",
+        "menu_options": {
+          "write_copy": "Auf die Lampe schreiben",
+          "cancel_schedule": "Abbrechen"
+        }
+      },
+      "clear_schedule": {
+        "title": "Zeitplan leeren",
+        "description": "Dies löscht alle Schritte in {mode}. Das kann nicht rückgängig gemacht werden.\n\n**Aktueller Zeitplan**\n\n{points}",
+        "menu_options": {
+          "clear_confirmed": "Auf der Lampe leeren",
+          "cancel_schedule": "Abbrechen"
+        }
+      },
+      "schedule_points": {
+        "title": "Zeitplan für {mode}",
+        "description": "Füge Schritte hinzu, ändere oder lösche sie. Ein Schritt besteht aus Uhrzeit und Helligkeit. Es wird noch nichts an die Lampe gesendet.",
+        "data": {
+          "points": "Schritte"
+        },
+        "submit": "Prüfen"
+      },
+      "review_schedule": {
+        "title": "Zeitplan prüfen",
+        "description": "Dies ersetzt {mode} auf der Lampe.\n\n**Aktueller Zeitplan**\n\n{points}\n\n**Neuer Zeitplan**\n\n{new_points}",
+        "menu_options": {
+          "write_schedule": "Auf die Lampe schreiben",
+          "change_points": "Schritte ändern",
+          "cancel_schedule": "Abbrechen"
+        }
+      },
+      "set_password": {
+        "title": "Passwort",
+        "description": "Schließe die LumenIZE-App, bevor du ein neues Passwort festlegst. Dabei wird auch die Passwortsperre eingeschaltet. Die Prüfung kann einige Minuten dauern.",
+        "data": {
+          "password": "Aktuelles Passwort (4 Ziffern)",
+          "new_password": "Neues Passwort (4 Ziffern)",
+          "repeat_password": "Neues Passwort wiederholen (4 Ziffern)"
+        },
+        "data_description": {
+          "password": "Wähle das Auge, um es anzuzeigen. Ändere es nur, wenn das Passwort in der LumenIZE-App geändert wurde (Standard: 1234). Die Lampe wird dadurch nicht geändert.",
+          "new_password": "Ändert das Passwort auf der Lampe. Leer lassen, um das aktuelle zu behalten."
+        },
+        "submit": "Speichern"
       }
     },
     "error": {
-      "invalid_password": "Das Passwort muss aus genau 4 Ziffern bestehen"
+      "invalid_password": "Das Passwort muss aus genau 4 Ziffern bestehen",
+      "schedule_empty": "Gib mindestens einen Schritt ein",
+      "schedule_too_many": "Ein Zeitplan kann höchstens {max} Schritte enthalten",
+      "schedule_bad_line": "Kein gültiger Zeitplanschritt: {value}",
+      "schedule_bad_time": "Keine gültige Uhrzeit: {value}. Verwende HH:MM von 00:00 bis 23:59, in YAML in Anführungszeichen",
+      "schedule_duplicate_time": "Die Uhrzeit {value} kommt mehrfach vor",
+      "schedule_bad_percent": "Keine ganze Zahl von 0 bis 100: {value}",
+      "schedule_unknown_level": "Der Schritt um {value} hat einen Wert, der hier nicht in Prozent angezeigt werden kann. Verwende für diesen Zeitplan die Aktionen get_schedule und set_schedule",
+      "lamp_not_loaded": "Diese Lampe ist nicht eingerichtet oder nicht geladen",
+      "lamp_unreachable": "Keine Verbindung zur Lampe. Prüfe, ob sie Strom hat und die LumenIZE-App geschlossen ist",
+      "password_rejected": "Die Lampe hat das in Home Assistant gespeicherte Passwort abgelehnt. Wenn es in der LumenIZE-App geändert wurde, gib das neue unter Konfigurieren > Passwort ein",
+      "login_not_confirmed": "Die Lampe hat die Anmeldung nicht bestätigt, daher wurde die Passwortsperre nicht eingeschaltet. Prüfe die Verbindung und versuche es erneut",
+      "schedule_read_failed": "Die Lampe hat keinen vollständigen Zeitplan zurückgegeben",
+      "schedule_in_use": "Dieser Zeitplan läuft gerade oder ist in der Zeitplan-Auswahl gewählt. Wähle dort einen anderen Zeitplan, bevor du diesen leerst",
+      "schedule_mismatch": "Die Lampe hat einen anderen Zeitplan zurückgegeben als gesendet wurde. Vorheriger Zeitplan: {previous}",
+      "schedule_not_confirmed": "Der neue Zeitplan konnte nicht bestätigt werden, auf der Lampe kann der alte oder der neue gespeichert sein. Vorheriger Zeitplan: {previous}",
+      "restore_failed": "Der Zeitplan wurde gesendet, aber Auto, Helligkeit und Modus konnten nicht wiederhergestellt werden. Prüfe die Lampe jetzt. Vorheriger Zeitplan: {previous}",
+      "no_status": "Die Lampe hat ihren Status nicht gemeldet",
+      "password_mismatch": "Die Passwörter stimmen nicht überein",
+      "password_not_changed": "Die Lampe hat ihr altes Passwort behalten",
+      "password_not_confirmed": "Das neue Passwort konnte nicht bestätigt werden, auf der Lampe kann das alte oder das neue gespeichert sein. Wenn sich Home Assistant nicht mehr anmelden kann, gib das neue Passwort unter Konfigurieren > Passwort ein",
+      "password_needs_lock": "Die Passwortsperre konnte nicht eingeschaltet werden, daher wurde das Passwort nicht geändert. Schalte die Passwortsperre ein und versuche es erneut",
+      "password_save_first": "Speichere zuerst das korrigierte aktuelle Passwort und lege dann ein neues fest"
     }
   },
   "selector": {
@@ -103,6 +212,128 @@
       "options": {
         "persistent": "Dauerhaft verbunden",
         "temporary": "Temporär verbinden (bei Befehl)"
+      }
+    },
+    "schedule_points": {
+      "fields": {
+        "time": {
+          "name": "Uhrzeit"
+        },
+        "percent": {
+          "name": "Helligkeit"
+        }
+      }
+    },
+    "schedule_contents": {
+      "options": {
+        "empty": "leer",
+        "point": "Schritt",
+        "points": "Schritte"
+      }
+    }
+  },
+  "exceptions": {
+    "schedule_empty": {
+      "message": "Gib mindestens einen Schritt ein"
+    },
+    "schedule_too_many": {
+      "message": "Ein Zeitplan kann höchstens {max} Schritte enthalten"
+    },
+    "schedule_bad_line": {
+      "message": "Kein gültiger Zeitplanschritt: {value}"
+    },
+    "schedule_bad_time": {
+      "message": "Keine gültige Uhrzeit: {value}. Verwende HH:MM von 00:00 bis 23:59, in YAML in Anführungszeichen"
+    },
+    "schedule_duplicate_time": {
+      "message": "Die Uhrzeit {value} kommt mehrfach vor"
+    },
+    "schedule_bad_percent": {
+      "message": "Keine ganze Zahl von 0 bis 100: {value}"
+    },
+    "schedule_unknown_level": {
+      "message": "Der Schritt um {value} hat einen Wert, der hier nicht in Prozent angezeigt werden kann. Verwende für diesen Zeitplan die Aktionen get_schedule und set_schedule"
+    },
+    "lamp_not_loaded": {
+      "message": "Diese Lampe ist nicht eingerichtet oder nicht geladen"
+    },
+    "mode_unknown": {
+      "message": "Unbekannter Modus: {mode}"
+    },
+    "mode_not_editable": {
+      "message": "Light Cycle 1 und 2 sind fest eingebaut und können weder gelesen noch bearbeitet werden. Verwende ein Custom Schedule"
+    },
+    "no_status": {
+      "message": "Die Lampe hat ihren Status nicht gemeldet"
+    },
+    "change_not_confirmed": {
+      "message": "Die Lampe hat die Änderung nicht bestätigt"
+    },
+    "lamp_unreachable": {
+      "message": "Keine Verbindung zur Lampe. Prüfe, ob sie Strom hat und die LumenIZE-App geschlossen ist"
+    },
+    "password_rejected": {
+      "message": "Die Lampe hat das in Home Assistant gespeicherte Passwort abgelehnt. Wenn es in der LumenIZE-App geändert wurde, gib das neue unter Konfigurieren > Passwort ein"
+    },
+    "login_not_confirmed": {
+      "message": "Die Lampe hat die Anmeldung nicht bestätigt, daher wurde die Passwortsperre nicht eingeschaltet. Prüfe die Verbindung und versuche es erneut"
+    },
+    "schedule_read_failed": {
+      "message": "Die Lampe hat keinen vollständigen Zeitplan zurückgegeben"
+    },
+    "schedule_in_use": {
+      "message": "Dieser Zeitplan läuft gerade oder ist in der Zeitplan-Auswahl gewählt. Wähle dort einen anderen Zeitplan, bevor du diesen leerst"
+    },
+    "schedule_mismatch": {
+      "message": "Die Lampe hat einen anderen Zeitplan zurückgegeben als gesendet wurde. Vorheriger Zeitplan: {previous}"
+    },
+    "schedule_not_confirmed": {
+      "message": "Der neue Zeitplan konnte nicht bestätigt werden, auf der Lampe kann der alte oder der neue gespeichert sein. Vorheriger Zeitplan: {previous}"
+    },
+    "restore_failed": {
+      "message": "Der Zeitplan wurde gesendet, aber Auto, Helligkeit und Modus konnten nicht wiederhergestellt werden. Prüfe die Lampe jetzt. Vorheriger Zeitplan: {previous}"
+    },
+    "password_not_changed": {
+      "message": "Die Lampe hat ihr altes Passwort behalten"
+    },
+    "password_not_confirmed": {
+      "message": "Das neue Passwort konnte nicht bestätigt werden, auf der Lampe kann das alte oder das neue gespeichert sein. Wenn sich Home Assistant nicht mehr anmelden kann, gib das neue Passwort unter Konfigurieren > Passwort ein"
+    },
+    "password_needs_lock": {
+      "message": "Die Passwortsperre konnte nicht eingeschaltet werden, daher wurde das Passwort nicht geändert. Schalte die Passwortsperre ein und versuche es erneut"
+    }
+  },
+  "services": {
+    "get_schedule": {
+      "name": "Zeitplan lesen",
+      "description": "Liest ein Custom Schedule von der Lampe.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Lampe",
+          "description": "Die Lampe, die verwendet werden soll."
+        },
+        "mode": {
+          "name": "Custom Schedule",
+          "description": "Das gewünschte Custom Schedule."
+        }
+      }
+    },
+    "set_schedule": {
+      "name": "Zeitplan schreiben",
+      "description": "Ersetzt ein Custom Schedule auf der Lampe. Die Antwort enthält die vorherigen Schritte als Sicherung.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Lampe",
+          "description": "Die Lampe, die verwendet werden soll."
+        },
+        "mode": {
+          "name": "Custom Schedule",
+          "description": "Das gewünschte Custom Schedule."
+        },
+        "points": {
+          "name": "Schritte",
+          "description": "Eine Liste von 1 bis 48 Schritten, jeweils mit time (HH:MM) und percent (0-100)."
+        }
       }
     }
   }

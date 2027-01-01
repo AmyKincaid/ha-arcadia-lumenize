@@ -497,7 +497,7 @@ def test_handle_notification_sets_event_and_forwards_data():
         notification_callback=received_data.append,
         disconnect_callback=lambda: None,
     )
-    data = bytearray(b"state")
+    data = bytearray([0x02, 0xF0, 0, 50, 2] + [0] * 11)
 
     transport._handle_notification("sender", data)
 

@@ -1,5 +1,6 @@
 import sys
 import types
+from datetime import datetime
 
 
 def _make_module(name):
@@ -26,6 +27,15 @@ helpers_device = _make_module("homeassistant.helpers.device_registry")
 helpers_entity = _make_module("homeassistant.helpers.entity")
 helpers_platform = _make_module("homeassistant.helpers.entity_platform")
 helpers_update_coordinator = _make_module("homeassistant.helpers.update_coordinator")
+helpers_config_validation = _make_module("homeassistant.helpers.config_validation")
+helpers_typing = _make_module("homeassistant.helpers.typing")
+helpers.config_validation = helpers_config_validation
+components_select = _make_module("homeassistant.components.select")
+components_switch = _make_module("homeassistant.components.switch")
+util = _make_module("homeassistant.util")
+util_dt = _make_module("homeassistant.util.dt")
+util.dt = util_dt
+voluptuous = _make_module("voluptuous")
 
 
 # lightweight class placeholders
@@ -41,8 +51,33 @@ class ConfigEntryNotReady(Exception):
     pass
 
 
-class RestoreEntity:
+class HomeAssistantError(Exception):
+    def __init__(
+        self,
+        *args,
+        translation_domain=None,
+        translation_key=None,
+        translation_placeholders=None,
+    ):
+        super().__init__(*args)
+        self.translation_domain = translation_domain
+        self.translation_key = translation_key
+        self.translation_placeholders = translation_placeholders
+
+
+class ServiceValidationError(HomeAssistantError):
     pass
+
+
+class Unauthorized(HomeAssistantError):
+    def __init__(self, context=None):
+        super().__init__()
+        self.context = context
+
+
+class RestoreEntity:
+    async def async_added_to_hass(self):
+        pass
 
 
 class DeviceInfo:
@@ -52,6 +87,19 @@ class DeviceInfo:
 
 class LightEntity:
     pass
+
+
+class SelectEntity:
+    pass
+
+
+class SwitchEntity:
+    pass
+
+
+class SupportsResponse:
+    ONLY = "only"
+    OPTIONAL = "optional"
 
 
 class DataUpdateCoordinator:
@@ -112,6 +160,19 @@ class ColorMode:
 config_entries.ConfigEntry = ConfigEntry
 core.HomeAssistant = HomeAssistant
 exceptions.ConfigEntryNotReady = ConfigEntryNotReady
+exceptions.HomeAssistantError = HomeAssistantError
+exceptions.ServiceValidationError = ServiceValidationError
+exceptions.Unauthorized = Unauthorized
+core.ServiceCall = object
+core.ServiceResponse = object
+core.SupportsResponse = SupportsResponse
+components_select.SelectEntity = SelectEntity
+components_switch.SwitchEntity = SwitchEntity
+helpers_config_validation.config_entry_only_config_schema = lambda domain: None
+helpers_typing.ConfigType = dict
+util_dt.now = datetime.now
+voluptuous.Required = lambda key: key
+voluptuous.Schema = lambda schema: schema
 helpers_restore.RestoreEntity = RestoreEntity
 helpers_device.CONNECTION_BLUETOOTH = ("bluetooth",)
 helpers_entity.DeviceInfo = DeviceInfo
@@ -127,3 +188,4 @@ helpers_platform.AddEntitiesCallback = object
 helpers_update_coordinator.DataUpdateCoordinator = DataUpdateCoordinator
 data_entry_flow.FlowResult = object
 const.STATE_ON = "on"
+const.EntityCategory = types.SimpleNamespace(CONFIG="config", DIAGNOSTIC="diagnostic")

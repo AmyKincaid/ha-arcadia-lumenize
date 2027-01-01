@@ -1,18 +1,8 @@
-import importlib.util
-import os
-import sys
 import pytest
 
-ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-if ROOT not in sys.path:
-    sys.path.insert(0, ROOT)
+from tests.helpers import preload_protocol
 
-spec = importlib.util.spec_from_file_location(
-    "arcadia_protocol",
-    os.path.join(ROOT, "custom_components", "arcadia_lumenize", "protocol.py"),
-)
-protocol = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(protocol)
+protocol = preload_protocol()
 
 
 def test_normalize_mac_valid():

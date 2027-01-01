@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Awaitable, Callable
+from typing import Any
+
 import voluptuous as vol
 
 from homeassistant import config_entries
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers import selector
+from homeassistant.helpers.translation import async_get_translations
 
 from .const import (
     CONF_CONNECTION_MODE,
@@ -29,13 +34,70 @@ from .const import (
     normalize_status_poll_interval,
     normalize_status_polling,
 )
-from .protocol import normalize_mac, normalize_password
+from .device import ArcadiaBleDevice
+from .errors import ArcadiaError
+from .protocol import (
+    CUSTOM_MODE_NAMES,
+    ScheduleError,
+    SchedulePoint,
+    level_to_percent,
+    mode_from_name,
+    normalize_mac,
+    normalize_password,
+    points_from_dicts,
+    points_to_form,
+)
+
+CONF_MODE = "mode"
+CONF_POINTS = "points"
+CONF_NEW_PASSWORD = "new_password"
+CONF_REPEAT_PASSWORD = "repeat_password"
+
+# Copied schedules per lamp, kept in hass.data until Home Assistant restarts.
+COPIED_SCHEDULES = f"{DOMAIN}_copied_schedules"
+
+# Three columns also fit on a phone.
+STEP_COLUMNS = 3
+
+PASSWORD_SELECTOR = selector.TextSelector(
+    selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+)
 
 # Product names are the same in every language, so they are set here directly.
 LAMP_TYPE_OPTIONS = [
     selector.SelectOptionDict(value=value, label=label)
     for value, label in LAMP_MODELS.items()
 ]
+
+
+# A list of points. Each one opens in a dialog with a time picker and a slider.
+# Home Assistant 2025.7 only accepts plain dictionaries as nested selectors.
+SCHEDULE_POINTS_SELECTOR = selector.ObjectSelector(
+    selector.ObjectSelectorConfig(
+        fields={
+            "time": {
+                "required": True,
+                "selector": {"time": {}},
+            },
+            "percent": {
+                "required": True,
+                "selector": {
+                    "number": {
+                        "min": 0,
+                        "max": 100,
+                        "step": 1,
+                        "unit_of_measurement": "%",
+                        "mode": "slider",
+                    }
+                },
+            },
+        },
+        multiple=True,
+        label_field="time",
+        description_field="percent",
+        translation_key="schedule_points",
+    )
+)
 
 
 class ArcadiaBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -301,37 +363,469 @@ class ArcadiaBLEConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
 
+def _error_details(error: ArcadiaError | ScheduleError) -> tuple[str, dict[str, str]]:
+    """Return the translation key and placeholders for a form error."""
+    if isinstance(error, ScheduleError):
+        return error.key, error.placeholders
+    return error.translation_key, dict(error.translation_placeholders or {})
+
+
+def _steps_table(steps: list[tuple[str, str]]) -> str:
+    """Return times and levels in columns, read from left to right.
+
+    A schedule can hold 48 points, which is too long for a list. Markdown tables
+    need a header, so this uses HTML. That role gives a table without borders.
+    """
+    cells = [f"<td>{time} <b>{level}</b></td>" for time, level in steps]
+    cells += ["<td></td>"] * (-len(cells) % STEP_COLUMNS)
+    rows = (
+        "".join(cells[start : start + STEP_COLUMNS])
+        for start in range(0, len(cells), STEP_COLUMNS)
+    )
+    return (
+        '<table role="presentation" width="100%">'
+        + "".join(f"<tr>{row}</tr>" for row in rows)
+        + "</table>"
+    )
+
+
+def _points_table(points: list[SchedulePoint], empty: str, lamp_type: str) -> str:
+    """Return the points in time order, for a form description."""
+    if not points:
+        return empty
+    steps = []
+    for point in sorted(points):
+        percent = level_to_percent(point.level, lamp_type)
+        steps.append(
+            (point.time, f"level {point.level}" if percent is None else f"{percent}%")
+        )
+    return _steps_table(steps)
+
+
+def _sort_form_points(items: list[dict], lamp_type: str) -> list[dict]:
+    """Check the points and sort them by time, keeping the entered percentages."""
+    points_from_dicts(items, lamp_type)
+    return sorted(items, key=lambda item: points_from_dicts([item], lamp_type)[0])
+
+
 class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
     """Handle Arcadia integration options."""
 
     def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
         self._config_entry = config_entry
+        self._schedule_name = CUSTOM_MODE_NAMES[0]
+        self._schedule_points: list[dict] = []
+        self._paste_points: list[SchedulePoint] | None = None
+        # What the lamp returned for each custom mode while this form is open.
+        self._stored: dict[str, list[SchedulePoint]] = {}
 
     async def async_step_init(
         self,
         user_input: dict | None = None,
     ) -> FlowResult:
-        current_mode = normalize_connection_mode(
-            self._config_entry.options.get(
-                CONF_CONNECTION_MODE,
-                DEFAULT_CONNECTION_MODE,
-            )
+        """Choose between the settings, the schedules and the lamp password."""
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=["settings", "edit_schedule", "set_password"],
         )
-        current_password = self._config_entry.options.get(
-            CONF_PASSWORD,
-            DEFAULT_PASSWORD,
+
+    @property
+    def _device(self) -> ArcadiaBleDevice:
+        device = self.hass.data.get(DOMAIN, {}).get(self._config_entry.entry_id)
+        if device is None:
+            raise ScheduleError("lamp_not_loaded")
+        return device
+
+    @property
+    def _copied(self) -> tuple[str, list[SchedulePoint]] | None:
+        """Return the name and points of the copied schedule of this lamp."""
+        return self.hass.data.get(COPIED_SCHEDULES, {}).get(self._config_entry.entry_id)
+
+    async def _read_all_schedules(self) -> None:
+        """Read which schedules hold points. One bad reply does not stop the rest."""
+        for name in CUSTOM_MODE_NAMES:
+            try:
+                self._stored[name] = await self._device.async_get_schedule(
+                    mode_from_name(name)
+                )
+            except ArcadiaError as exc:
+                if exc.translation_key != "schedule_read_failed":
+                    raise
+
+    async def async_step_edit_schedule(
+        self,
+        user_input: dict | None = None,
+    ) -> FlowResult:
+        """List the custom modes, and read the chosen one from the lamp."""
+        try:
+            if user_input is None:
+                if not self._stored:
+                    await self._read_all_schedules()
+            else:
+                self._schedule_name = name = user_input[CONF_MODE]
+                self._stored[name] = await self._device.async_get_schedule(
+                    mode_from_name(name)
+                )
+                return await self.async_step_schedule_action()
+        except (ArcadiaError, ScheduleError) as exc:
+            return await self._show_schedule_list(exc)
+        return await self._show_schedule_list()
+
+    async def _contents_words(self) -> dict[str, str]:
+        """Return the words for what a schedule holds.
+
+        They are combined with numbers or lists, so they are translated here.
+        """
+        words = await async_get_translations(
+            self.hass, self.hass.config.language, "selector", [DOMAIN]
         )
+        prefix = f"component.{DOMAIN}.selector.schedule_contents.options."
+        return {
+            key: words.get(f"{prefix}{key}", key) for key in ("empty", "point", "points")
+        }
+
+    async def _show_schedule_list(
+        self, error: ArcadiaError | ScheduleError | None = None
+    ) -> FlowResult:
+        """Show the custom modes with the number of points they hold."""
         errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
+        if error is not None:
+            errors["base"], placeholders = _error_details(error)
+
+        words = await self._contents_words()
+
+        def label(name: str) -> str:
+            points = self._stored.get(name)
+            if points is None:
+                return name
+            key = "empty" if not points else "point" if len(points) == 1 else "points"
+            word = words[key]
+            return f"{name} ({f'{len(points)} {word}' if points else word})"
+
+        copied = self._copied
+        return self.async_show_form(
+            step_id="edit_schedule",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_MODE,
+                        default=self._schedule_name,
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[
+                                selector.SelectOptionDict(value=name, label=label(name))
+                                for name in CUSTOM_MODE_NAMES
+                            ]
+                        )
+                    ),
+                }
+            ),
+            errors=errors,
+            description_placeholders={
+                "copied": copied[0] if copied else "-",
+                **placeholders,
+            },
+        )
+
+    async def async_step_schedule_action(
+        self,
+        user_input: dict | None = None,
+    ) -> FlowResult:
+        """Choose what to do with the schedule. Only useful choices are shown."""
+        options = ["schedule_points"]
+        points = self._stored[self._schedule_name]
+        if points:
+            options.append("copy_schedule")
+        if self._copied is not None:
+            options.append("paste_schedule")
+        if points:
+            options.append("clear_schedule")
+        options.append("cancel_schedule")
+        return self.async_show_menu(
+            step_id="schedule_action",
+            menu_options=options,
+            description_placeholders={
+                "mode": self._schedule_name,
+                "points": _points_table(
+                    points,
+                    (await self._contents_words())["empty"],
+                    self._device.lamp_type,
+                ),
+            },
+        )
+
+    async def async_step_copy_schedule(
+        self,
+        user_input: dict | None = None,
+    ) -> FlowResult:
+        """Remember the schedule until Home Assistant restarts."""
+        self.hass.data.setdefault(COPIED_SCHEDULES, {})[self._config_entry.entry_id] = (
+            self._schedule_name,
+            list(self._stored[self._schedule_name]),
+        )
+        return await self._show_schedule_list()
+
+    async def async_step_cancel_schedule(
+        self,
+        user_input: dict | None = None,
+    ) -> FlowResult:
+        """Go back to the list without sending anything to the lamp."""
+        return await self._show_schedule_list()
+
+    async def async_step_paste_schedule(
+        self,
+        user_input: dict | None = None,
+    ) -> FlowResult:
+        """Ask before replacing the schedule with the copied one."""
+        copied = self._copied
+        assert copied is not None
+        copied_name, points = copied
+        self._paste_points = list(points)
+        return await self._ask(
+            "paste_schedule",
+            ["write_copy"],
+            {
+                "copied": copied_name,
+                "new_points": _points_table(
+                    self._paste_points, "", self._device.lamp_type
+                ),
+            },
+        )
+
+    async def async_step_write_copy(
+        self,
+        user_input: dict | None = None,
+    ) -> FlowResult:
+        """Replace the schedule with the copied one."""
+        points = self._paste_points
+        assert points is not None
+        return await self._write_and_list(
+            lambda mode: self._device.async_set_schedule(mode, points), points
+        )
+
+    async def async_step_clear_schedule(
+        self,
+        user_input: dict | None = None,
+    ) -> FlowResult:
+        """Ask before removing all points from the schedule."""
+        return await self._ask("clear_schedule", ["clear_confirmed"], {})
+
+    async def async_step_clear_confirmed(
+        self,
+        user_input: dict | None = None,
+    ) -> FlowResult:
+        """Remove all points from the schedule."""
+        return await self._write_and_list(
+            lambda mode: self._device.async_clear_schedule(mode), []
+        )
+
+    async def _ask(
+        self, step_id: str, options: list[str], placeholders: dict[str, str]
+    ) -> FlowResult:
+        """Show the current schedule and the choices, with Cancel as the last one.
+
+        This is a menu because a form can only have one button.
+        """
+        return self.async_show_menu(
+            step_id=step_id,
+            menu_options=[*options, "cancel_schedule"],
+            description_placeholders={
+                "mode": self._schedule_name,
+                "points": _points_table(
+                    self._stored[self._schedule_name],
+                    (await self._contents_words())["empty"],
+                    self._device.lamp_type,
+                ),
+                **placeholders,
+            },
+        )
+
+    async def _write_and_list(
+        self,
+        command: Callable[[int], Awaitable[Any]],
+        result: list[SchedulePoint],
+    ) -> FlowResult:
+        """Run a command and show the list again, with the result or the error."""
+        # Until the lamp has confirmed it, the contents are not known.
+        before = self._stored.pop(self._schedule_name)
+        try:
+            await command(mode_from_name(self._schedule_name))
+        except (ArcadiaError, ScheduleError) as exc:
+            if _error_details(exc)[0] == "schedule_in_use":
+                self._stored[self._schedule_name] = before
+            return await self._show_schedule_list(exc)
+        self._stored[self._schedule_name] = list(result)
+        return await self._show_schedule_list()
+
+    async def async_step_schedule_points(
+        self,
+        user_input: dict | None = None,
+    ) -> FlowResult:
+        """Edit the points. Nothing is written to the lamp in this step."""
+        if user_input is None:
+            try:
+                self._schedule_points = points_to_form(
+                    self._stored[self._schedule_name], self._device.lamp_type
+                )
+            except ScheduleError as exc:
+                return await self._show_schedule_list(exc)
+            return self._show_points(self._schedule_points)
+
+        points = user_input.get(CONF_POINTS, [])
+        try:
+            self._schedule_points = _sort_form_points(points, self._device.lamp_type)
+        except ScheduleError as exc:
+            return self._show_points(points, exc)
+        return await self.async_step_review_schedule()
+
+    async def async_step_review_schedule(
+        self,
+        user_input: dict | None = None,
+    ) -> FlowResult:
+        """Show the points in time order and ask before writing them."""
+        # The percentages as entered: some share a level, so reading them back
+        # from the level could show a slightly different one.
+        points = _steps_table(
+            [
+                (
+                    points_from_dicts([item], self._device.lamp_type)[0].time,
+                    f"{int(item['percent'])}%",
+                )
+                for item in self._schedule_points
+            ]
+        )
+        return await self._ask(
+            "review_schedule", ["write_schedule", "change_points"], {"new_points": points}
+        )
+
+    async def async_step_change_points(
+        self,
+        user_input: dict | None = None,
+    ) -> FlowResult:
+        """Go back to the entered points."""
+        return self._show_points(self._schedule_points)
+
+    async def async_step_write_schedule(
+        self,
+        user_input: dict | None = None,
+    ) -> FlowResult:
+        """Write the reviewed points. They stay in the form if that fails."""
+        try:
+            await self._device.async_set_schedule(
+                mode_from_name(self._schedule_name),
+                points_from_dicts(self._schedule_points, self._device.lamp_type),
+            )
+        except (ArcadiaError, ScheduleError) as exc:
+            return self._show_points(self._schedule_points, exc)
+
+        # The schedule lives on the lamp, so the options stay the same.
+        return self.async_create_entry(
+            title="",
+            data=dict(self._config_entry.options),
+        )
+
+    def _show_points(
+        self,
+        points: list[dict],
+        error: ArcadiaError | ScheduleError | None = None,
+    ) -> FlowResult:
+        """Show the list of points, with an error if there is one."""
+        errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
+        if error is not None:
+            errors["base"], placeholders = _error_details(error)
+        return self.async_show_form(
+            step_id="schedule_points",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(
+                        CONF_POINTS,
+                        description={"suggested_value": points},
+                    ): SCHEDULE_POINTS_SELECTOR,
+                }
+            ),
+            errors=errors,
+            description_placeholders={"mode": self._schedule_name, **placeholders},
+        )
+
+    async def _async_change_password(
+        self, password: str
+    ) -> ArcadiaError | ScheduleError | None:
+        """Change and save the password even if the options flow is cancelled."""
+        try:
+            await self._device.async_set_password(password)
+        except (ArcadiaError, ScheduleError) as exc:
+            return exc
+        options = {**self._config_entry.options, CONF_PASSWORD: password}
+        self.hass.config_entries.async_update_entry(self._config_entry, options=options)
+        return None
+
+    async def async_step_set_password(
+        self,
+        user_input: dict | None = None,
+    ) -> FlowResult:
+        """Show the saved password, correct it, or set a new one on the lamp."""
+        saved = self._config_entry.options.get(CONF_PASSWORD, DEFAULT_PASSWORD)
+        shown = saved
+        errors: dict[str, str] = {}
+        placeholders: dict[str, str] = {}
 
         if user_input is not None:
+            shown = user_input.get(CONF_PASSWORD, saved)
+            new = user_input.get(CONF_NEW_PASSWORD, "")
+            repeat = user_input.get(CONF_REPEAT_PASSWORD, "")
+            password = saved
             try:
-                password = normalize_password(
-                    user_input.get(CONF_PASSWORD, current_password)
-                )
+                password = normalize_password(shown)
             except ValueError:
                 errors[CONF_PASSWORD] = "invalid_password"
+            if not errors and (new or repeat):
+                if password != saved:
+                    # The lamp connection still uses the saved password.
+                    errors[CONF_PASSWORD] = "password_save_first"
+                else:
+                    try:
+                        password = normalize_password(new)
+                    except ValueError:
+                        errors[CONF_NEW_PASSWORD] = "invalid_password"
+                    else:
+                        if repeat.strip() != password:
+                            errors[CONF_REPEAT_PASSWORD] = "password_mismatch"
+                if not errors:
+                    task = self.hass.async_create_task(
+                        self._async_change_password(password),
+                        "arcadia_lumenize change password",
+                    )
+                    if exc := await asyncio.shield(task):
+                        errors["base"], placeholders = _error_details(exc)
+            if not errors:
+                options = {**self._config_entry.options, CONF_PASSWORD: password}
+                if not (new or repeat):
+                    self.hass.config_entries.async_update_entry(
+                        self._config_entry, options=options
+                    )
+                return self.async_create_entry(title="", data=options)
 
-        if user_input is not None and not errors:
+        # A new password is never filled in again after an error.
+        return self.async_show_form(
+            step_id="set_password",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_PASSWORD, default=shown): PASSWORD_SELECTOR,
+                    vol.Optional(CONF_NEW_PASSWORD): PASSWORD_SELECTOR,
+                    vol.Optional(CONF_REPEAT_PASSWORD): PASSWORD_SELECTOR,
+                }
+            ),
+            errors=errors,
+            description_placeholders=placeholders,
+        )
+
+    async def async_step_settings(
+        self,
+        user_input: dict | None = None,
+    ) -> FlowResult:
+        if user_input is not None:
             normalized_mode = normalize_connection_mode(
                 user_input.get(CONF_CONNECTION_MODE)
             )
@@ -370,15 +864,17 @@ class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
                             self._config_entry.options.get(CONF_LAMP_TYPE),
                         )
                     ),
-                    CONF_PASSWORD: password,
+                    # Managed in its own form.
+                    CONF_PASSWORD: self._config_entry.options.get(
+                        CONF_PASSWORD, DEFAULT_PASSWORD
+                    ),
                     CONF_CONNECTION_MODE: normalized_mode,
                     CONF_STATUS_POLLING: status_polling,
                     CONF_STATUS_POLL_INTERVAL: status_poll_interval,
                 },
             )
 
-        # Keep what was typed when the form is shown again after an error.
-        shown = {**self._config_entry.options, **(user_input or {})}
+        shown = self._config_entry.options
         current_mode = normalize_connection_mode(shown.get(CONF_CONNECTION_MODE))
         current_status_polling = normalize_status_polling(
             shown.get(CONF_STATUS_POLLING),
@@ -397,14 +893,6 @@ class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
             ): selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=LAMP_TYPE_OPTIONS,
-                )
-            ),
-            vol.Required(
-                CONF_PASSWORD,
-                default=shown.get(CONF_PASSWORD, DEFAULT_PASSWORD),
-            ): selector.TextSelector(
-                selector.TextSelectorConfig(
-                    type=selector.TextSelectorType.PASSWORD,
                 )
             ),
             vol.Required(
@@ -437,9 +925,8 @@ class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
         }
 
         return self.async_show_form(
-            step_id="init",
+            step_id="settings",
             data_schema=vol.Schema(schema_fields),
-            errors=errors,
             description_placeholders={
                 "min_interval": str(MIN_STATUS_POLL_INTERVAL),
                 "max_interval": str(MAX_STATUS_POLL_INTERVAL),

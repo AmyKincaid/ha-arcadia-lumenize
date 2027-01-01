@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 
 from tests.helpers import load_package_module
@@ -33,6 +35,25 @@ class FakeDevice:
 
     async def async_stop(self):
         self.stopped = True
+
+    @property
+    def model(self):
+        return const_module.LAMP_MODELS[self.lamp_type]
+
+    def set_lamp_type(self, lamp_type):
+        self.lamp_type = lamp_type
+
+    async def async_set_status_polling(self, enabled, interval):
+        self.status_polling = enabled
+        self.status_poll_interval = interval
+
+
+class FakeRegistry:
+    def __init__(self):
+        self.models = []
+
+    def async_update_device(self, device_id, model):
+        self.models.append(model)
 
 
 class FakeConfigEntries:
@@ -106,8 +127,50 @@ async def test_setup_registers_options_listener_and_uses_connection_mode(monkeyp
         (entry.entry_id, tuple(init_module.PLATFORMS))
     ]
 
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "in_use,changes,reloads",
+    [
+        ("0417", {"password": "0417"}, 0),  # set on the lamp, so already in use
+        ("1234", {"password": "0417"}, 1),  # only corrected in Home Assistant
+        ("1234", {"connection_mode": "persistent"}, 1),
+        ("1234", {"status_polling": False}, 0),
+        ("1234", {"status_poll_interval": 45}, 0),
+        ("1234", {"lamp_type": "pro_t5"}, 0),
+        ("1234", {"lamp_type": "pro_t5", "connection_mode": "persistent"}, 1),
+        ("1234", {}, 0),
+    ],
+)
+async def test_only_a_new_connection_needs_a_reload(
+    monkeypatch, in_use, changes, reloads
+):
+    monkeypatch.setattr(init_module, "ArcadiaBleDevice", FakeDevice)
+    registry = FakeRegistry()
+    monkeypatch.setattr(
+        init_module.dr, "async_get", lambda hass: registry, raising=False
+    )
+    monkeypatch.setattr(
+        init_module.dr,
+        "async_entries_for_config_entry",
+        lambda registry, entry_id: [SimpleNamespace(id="device-1")],
+        raising=False,
+    )
+    hass = FakeHass()
+    entry = FakeEntry(mode=const_module.CONNECTION_MODE_TEMPORARY)
+    await init_module.async_setup_entry(hass, entry)
+    device = hass.data[const_module.DOMAIN][entry.entry_id]
+    device.password = in_use
+    entry.options = {**entry.options, **changes}
     await entry.update_listener(hass, entry)
-    assert hass.config_entries.reloaded == [entry.entry_id]
+    assert hass.config_entries.reloaded == [entry.entry_id] * reloads
+    if not reloads:
+        assert device.lamp_type == changes.get("lamp_type", "led_bar")
+        assert registry.models == [device.model]
+        assert device.status_polling is changes.get("status_polling", True)
+        assert device.status_poll_interval == changes.get(
+            "status_poll_interval", const_module.DEFAULT_STATUS_POLL_INTERVAL
+        )
 
 
 @pytest.mark.asyncio

@@ -30,6 +30,19 @@
       "ble_advertising": {
         "name": "BLE visible"
       }
+    },
+    "select": {
+      "schedule": {
+        "name": "Schedule"
+      }
+    },
+    "switch": {
+      "auto": {
+        "name": "Auto"
+      },
+      "password_lock": {
+        "name": "Password lock"
+      }
     }
   },
   "config": {
@@ -80,22 +93,118 @@
   "options": {
     "step": {
       "init": {
-        "title": "Arcadia / LumenIZE BLE",
-        "description": "Select connection mode and polling settings. IMPORTANT: Polling settings only take effect in temporary mode. Interval is in seconds (valid: {min_interval}-{max_interval}).",
+        "title": "Manage Arcadia LumenIZE Lamp",
+        "description": "What would you like to manage?",
+        "menu_options": {
+          "settings": "Settings",
+          "edit_schedule": "Schedules",
+          "set_password": "Password"
+        }
+      },
+      "settings": {
+        "title": "Settings",
+        "description": "Choose how Home Assistant connects to the lamp.",
         "data": {
           "lamp_type": "Lamp type",
-          "connection_mode": "BLE connection mode",
-          "status_polling": "Actively poll status (temporary mode only)",
-          "status_poll_interval": "Polling interval in seconds ({min_interval}-{max_interval}, temporary mode only)",
-          "password": "Lamp password (4 digits)"
+          "connection_mode": "Connection",
+          "status_polling": "Check the lamp regularly",
+          "status_poll_interval": "Seconds between checks"
         },
         "data_description": {
-          "password": "Only change this if you have set a custom password on your lamp. Not all lamps support custom passwords; otherwise leave the default 1234. This setting does not change the lamp's password."
+          "status_polling": "Only used with a temporary connection. Shows changes made outside Home Assistant.",
+          "status_poll_interval": "{min_interval} to {max_interval} seconds."
         }
+      },
+      "edit_schedule": {
+        "title": "Schedules",
+        "description": "Close the LumenIZE app, then choose a schedule.\n\nCopied schedule: {copied}",
+        "data": {
+          "mode": "Schedule"
+        }
+      },
+      "schedule_action": {
+        "title": "Schedule",
+        "description": "**{mode}**\n\n{points}",
+        "menu_options": {
+          "schedule_points": "Edit",
+          "copy_schedule": "Copy",
+          "paste_schedule": "Paste the copied schedule",
+          "clear_schedule": "Clear",
+          "cancel_schedule": "Cancel"
+        }
+      },
+      "paste_schedule": {
+        "title": "Paste schedule",
+        "description": "This replaces {mode} with the copy of {copied}.\n\n**Current schedule**\n\n{points}\n\n**New schedule**\n\n{new_points}",
+        "menu_options": {
+          "write_copy": "Write to lamp",
+          "cancel_schedule": "Cancel"
+        }
+      },
+      "clear_schedule": {
+        "title": "Clear schedule",
+        "description": "This deletes all steps in {mode}. You can't undo this.\n\n**Current schedule**\n\n{points}",
+        "menu_options": {
+          "clear_confirmed": "Clear on lamp",
+          "cancel_schedule": "Cancel"
+        }
+      },
+      "schedule_points": {
+        "title": "Schedule for {mode}",
+        "description": "Add, change or delete steps. Each step is a time and a brightness. Nothing is sent to the lamp yet.",
+        "data": {
+          "points": "Steps"
+        },
+        "submit": "Review"
+      },
+      "review_schedule": {
+        "title": "Review schedule",
+        "description": "This replaces {mode} on the lamp.\n\n**Current schedule**\n\n{points}\n\n**New schedule**\n\n{new_points}",
+        "menu_options": {
+          "write_schedule": "Write to lamp",
+          "change_points": "Change steps",
+          "cancel_schedule": "Cancel"
+        }
+      },
+      "set_password": {
+        "title": "Password",
+        "description": "Close the LumenIZE app before setting a new password. This also turns on Password lock. Checking it can take a few minutes.",
+        "data": {
+          "password": "Current password (4 digits)",
+          "new_password": "New password (4 digits)",
+          "repeat_password": "Repeat new password (4 digits)"
+        },
+        "data_description": {
+          "password": "Select the eye to view it. Only edit it if the password was changed in the LumenIZE app (default: 1234). This does not change the lamp.",
+          "new_password": "Changes the password on the lamp. Leave empty to keep the current one."
+        },
+        "submit": "Save"
       }
     },
     "error": {
-      "invalid_password": "The password must be exactly 4 digits"
+      "invalid_password": "The password must be exactly 4 digits",
+      "schedule_empty": "Enter at least one step",
+      "schedule_too_many": "A schedule can hold at most {max} steps",
+      "schedule_bad_line": "Not a valid schedule step: {value}",
+      "schedule_bad_time": "Not a valid time: {value}. Use HH:MM from 00:00 to 23:59, in quotes when writing YAML",
+      "schedule_duplicate_time": "The time {value} is used more than once",
+      "schedule_bad_percent": "Not a whole number from 0 to 100: {value}",
+      "schedule_unknown_level": "The step at {value} has a level that cannot be shown as a percentage here. Use the get_schedule and set_schedule actions for this schedule",
+      "lamp_not_loaded": "This lamp is not set up or not loaded",
+      "lamp_unreachable": "Could not connect to the lamp. Check that it is powered and that the LumenIZE app is closed",
+      "password_rejected": "The lamp rejected the password saved in Home Assistant. If it was changed in the LumenIZE app, enter the new one under Configure > Password",
+      "login_not_confirmed": "The lamp did not confirm the login, so password protection was not turned on. Check the connection and try again",
+      "schedule_read_failed": "The lamp did not return a complete schedule",
+      "schedule_in_use": "This schedule is running or chosen in the Schedule picker. Choose another schedule there before clearing this one",
+      "schedule_mismatch": "The lamp returned a different schedule from the one that was sent. Previous schedule: {previous}",
+      "schedule_not_confirmed": "The new schedule could not be confirmed, so the lamp may hold either one. Previous schedule: {previous}",
+      "restore_failed": "The schedule was sent, but the earlier Auto, level and mode could not be restored. Check the lamp now. Previous schedule: {previous}",
+      "no_status": "The lamp did not report its status",
+      "password_mismatch": "The passwords are not the same",
+      "password_not_changed": "The lamp kept its old password",
+      "password_not_confirmed": "The new password could not be confirmed, so the lamp may hold either the old or the new one. If Home Assistant can no longer log in, enter the new password under Configure > Password",
+      "password_needs_lock": "Password lock could not be turned on, so the password was not changed. Turn on the Password lock switch, then try again",
+      "password_save_first": "Save the corrected current password first, then set a new one"
     }
   },
   "selector": {
@@ -103,6 +212,128 @@
       "options": {
         "persistent": "Persistent (always connected)",
         "temporary": "Temporary (connect on command)"
+      }
+    },
+    "schedule_points": {
+      "fields": {
+        "time": {
+          "name": "Time"
+        },
+        "percent": {
+          "name": "Brightness"
+        }
+      }
+    },
+    "schedule_contents": {
+      "options": {
+        "empty": "empty",
+        "point": "step",
+        "points": "steps"
+      }
+    }
+  },
+  "exceptions": {
+    "schedule_empty": {
+      "message": "Enter at least one step"
+    },
+    "schedule_too_many": {
+      "message": "A schedule can hold at most {max} steps"
+    },
+    "schedule_bad_line": {
+      "message": "Not a valid schedule step: {value}"
+    },
+    "schedule_bad_time": {
+      "message": "Not a valid time: {value}. Use HH:MM from 00:00 to 23:59, in quotes when writing YAML"
+    },
+    "schedule_duplicate_time": {
+      "message": "The time {value} is used more than once"
+    },
+    "schedule_bad_percent": {
+      "message": "Not a whole number from 0 to 100: {value}"
+    },
+    "schedule_unknown_level": {
+      "message": "The step at {value} has a level that cannot be shown as a percentage here. Use the get_schedule and set_schedule actions for this schedule"
+    },
+    "lamp_not_loaded": {
+      "message": "This lamp is not set up or not loaded"
+    },
+    "mode_unknown": {
+      "message": "Unknown mode: {mode}"
+    },
+    "mode_not_editable": {
+      "message": "Light Cycle 1 and 2 are built in and cannot be read or edited. Use one of the custom schedules"
+    },
+    "no_status": {
+      "message": "The lamp did not report its status"
+    },
+    "change_not_confirmed": {
+      "message": "The lamp did not confirm the change"
+    },
+    "lamp_unreachable": {
+      "message": "Could not connect to the lamp. Check that it is powered and that the LumenIZE app is closed"
+    },
+    "password_rejected": {
+      "message": "The lamp rejected the password saved in Home Assistant. If it was changed in the LumenIZE app, enter the new one under Configure > Password"
+    },
+    "login_not_confirmed": {
+      "message": "The lamp did not confirm the login, so password protection was not turned on. Check the connection and try again"
+    },
+    "schedule_read_failed": {
+      "message": "The lamp did not return a complete schedule"
+    },
+    "schedule_in_use": {
+      "message": "This schedule is running or chosen in the Schedule picker. Choose another schedule there before clearing this one"
+    },
+    "schedule_mismatch": {
+      "message": "The lamp returned a different schedule from the one that was sent. Previous schedule: {previous}"
+    },
+    "schedule_not_confirmed": {
+      "message": "The new schedule could not be confirmed, so the lamp may hold either one. Previous schedule: {previous}"
+    },
+    "restore_failed": {
+      "message": "The schedule was sent, but the earlier Auto, level and mode could not be restored. Check the lamp now. Previous schedule: {previous}"
+    },
+    "password_not_changed": {
+      "message": "The lamp kept its old password"
+    },
+    "password_not_confirmed": {
+      "message": "The new password could not be confirmed, so the lamp may hold either the old or the new one. If Home Assistant can no longer log in, enter the new password under Configure > Password"
+    },
+    "password_needs_lock": {
+      "message": "Password lock could not be turned on, so the password was not changed. Turn on the Password lock switch, then try again"
+    }
+  },
+  "services": {
+    "get_schedule": {
+      "name": "Get schedule",
+      "description": "Reads a custom schedule from the lamp.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Lamp",
+          "description": "The lamp to use."
+        },
+        "mode": {
+          "name": "Custom schedule",
+          "description": "The custom schedule to use."
+        }
+      }
+    },
+    "set_schedule": {
+      "name": "Set schedule",
+      "description": "Replaces a custom schedule on the lamp. The response holds the previous steps as a backup.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Lamp",
+          "description": "The lamp to use."
+        },
+        "mode": {
+          "name": "Custom schedule",
+          "description": "The custom schedule to use."
+        },
+        "points": {
+          "name": "Steps",
+          "description": "A list of 1 to 48 steps, each with a time (HH:MM) and a percent (0-100)."
+        }
       }
     }
   }
