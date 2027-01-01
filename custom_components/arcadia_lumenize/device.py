@@ -289,7 +289,6 @@ class ArcadiaBleDevice:
         manual level, often 100%. Without a known level the lamp is turned off
         rather than possibly up.
         """
-        chosen = self._schedule_mode if self._schedule_mode_chosen else None
 
         def build(current: LampStatus) -> LampStatus:
             if not enabled:
@@ -299,7 +298,8 @@ class ArcadiaBleDevice:
                 return current._replace(
                     auto=False, level=level, mode=self._manual_mode
                 )
-            mode = chosen if chosen is not None else current.mode
+            # Read this only now: an earlier command may just have changed it.
+            mode = self._schedule_mode if self._schedule_mode_chosen else current.mode
             if mode is None:
                 raise ArcadiaError("no_status")
             return current._replace(auto=True, mode=mode)
