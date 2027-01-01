@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -741,6 +742,18 @@ class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
             description_placeholders={"mode": self._schedule_name, **placeholders},
         )
 
+    async def _async_change_password(
+        self, password: str
+    ) -> ArcadiaError | ScheduleError | None:
+        """Change and save the password even if the options flow is cancelled."""
+        try:
+            await self._device.async_set_password(password)
+        except (ArcadiaError, ScheduleError) as exc:
+            return exc
+        options = {**self._config_entry.options, CONF_PASSWORD: password}
+        self.hass.config_entries.async_update_entry(self._config_entry, options=options)
+        return None
+
     async def async_step_set_password(
         self,
         user_input: dict | None = None,
@@ -773,17 +786,18 @@ class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
                         if repeat.strip() != password:
                             errors[CONF_REPEAT_PASSWORD] = "password_mismatch"
                 if not errors:
-                    try:
-                        await self._device.async_set_password(password)
-                    except (ArcadiaError, ScheduleError) as exc:
+                    task = self.hass.async_create_task(
+                        self._async_change_password(password),
+                        "arcadia_lumenize change password",
+                    )
+                    if exc := await asyncio.shield(task):
                         errors["base"], placeholders = _error_details(exc)
             if not errors:
                 options = {**self._config_entry.options, CONF_PASSWORD: password}
-                # Save it here as well: if the window was closed in the meantime,
-                # the result below is dropped, but the lamp has the new password.
-                self.hass.config_entries.async_update_entry(
-                    self._config_entry, options=options
-                )
+                if not (new or repeat):
+                    self.hass.config_entries.async_update_entry(
+                        self._config_entry, options=options
+                    )
                 return self.async_create_entry(title="", data=options)
 
         # A new password is never filled in again after an error.

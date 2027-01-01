@@ -549,6 +549,44 @@ async def test_window_closed_during_password_change(hass, env):
     assert lamp.logged_in
     assert await hass.config_entries.async_unload(e.entry_id)
 
+@pytest.mark.parametrize("phase",["write","relogin"])
+@pytest.mark.parametrize("accepted",[True,False])
+async def test_cancelled_password_change_finishes(hass, env, phase, accepted):
+    e=await start(hass); lamp=env[-1]; before=dict(e.options); o=hass.config_entries.options
+    device=hass.data[D][e.entry_id]; transport=device._transport
+    lamp.ignore_lock_writes=not accepted
+    entered=asyncio.Event(); resume=asyncio.Event()
+    send=transport._send; relogin=transport._login_again
+    async def gated_send(client, packet):
+        result=await send(client,packet)
+        if phase=="write" and packet[:2]==bytes([5,0x0F]):
+            entered.set()
+            await resume.wait()
+        return result
+    async def gated_relogin():
+        if phase=="relogin":
+            entered.set()
+            await resume.wait()
+        return await relogin()
+    f=await o.async_init(e.entry_id)
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"set_password"})
+    with patch.object(transport,"_send",gated_send), patch.object(transport,"_login_again",gated_relogin):
+        change=asyncio.create_task(o.async_configure(f["flow_id"],{"password":"5829","new_password":"0417","repeat_password":"0417"}))
+        try:
+            await asyncio.wait_for(entered.wait(),2)
+            assert lamp.sent(5,0x0F)
+            change.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await change
+        finally:
+            resume.set()
+        await hass.async_block_till_done(wait_background_tasks=False)
+    expected="0417" if accepted else "5829"
+    assert lamp.password == bytes(map(int, expected))
+    assert device.password == expected
+    assert dict(e.options)==({**before,"password":expected} if accepted else before)
+    assert await hass.config_entries.async_unload(e.entry_id)
+
 def test_nested_selectors_are_plain():
     # Home Assistant 2025.7 refuses selector objects here.
     from custom_components.arcadia_lumenize.config_flow import SCHEDULE_POINTS_SELECTOR
