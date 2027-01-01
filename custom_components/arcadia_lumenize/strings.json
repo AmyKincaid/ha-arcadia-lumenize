@@ -193,6 +193,7 @@
       "lamp_not_loaded": "This lamp is not set up or not loaded",
       "lamp_unreachable": "Could not connect to the lamp. Check that it is powered and that the LumenIZE app is closed",
       "password_rejected": "The lamp rejected the password saved in Home Assistant. If it was changed in the LumenIZE app, enter the new one under Configure > Password",
+      "login_not_confirmed": "The lamp did not confirm the login, so password protection was not turned on. Check the connection and try again",
       "schedule_read_failed": "The lamp did not return a complete schedule",
       "schedule_in_use": "This schedule is running or chosen in the Schedule picker. Choose another schedule there before clearing this one",
       "schedule_mismatch": "The lamp returned a different schedule from the one that was sent. Previous schedule: {previous}",
@@ -273,6 +274,9 @@
     },
     "password_rejected": {
       "message": "The lamp rejected the password saved in Home Assistant. If it was changed in the LumenIZE app, enter the new one under Configure > Password"
+    },
+    "login_not_confirmed": {
+      "message": "The lamp did not confirm the login, so password protection was not turned on. Check the connection and try again"
     },
     "schedule_read_failed": {
       "message": "The lamp did not return a complete schedule"

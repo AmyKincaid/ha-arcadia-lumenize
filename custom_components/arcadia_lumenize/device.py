@@ -384,10 +384,11 @@ class ArcadiaBleDevice:
         The transport checks the running one again with a fresh status.
         """
         check_custom_mode(mode)
-        if mode == self._schedule_mode:
-            raise ArcadiaError("schedule_in_use")
         return await self._transport.async_write_schedule(
-            mode, [], lambda previous: _describe_points(previous, self.lamp_type)
+            mode,
+            [],
+            lambda previous: _describe_points(previous, self.lamp_type),
+            can_clear=lambda: mode != self._schedule_mode,
         )
 
     async def async_set_lock(self, enabled: bool) -> None:

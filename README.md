@@ -129,6 +129,7 @@ Go to Settings > Devices & Services > Arcadia LumenIZE > Configure > Schedules. 
 Each step is a time and a brightness. A schedule has 1 to 48 steps with different times and repeats every day. The lamp has no separate schedules for weekdays. Light Cycle 1 and 2 are built in and cannot be read or edited.
 
 Saving replaces the schedule on the lamp. The integration then reads it back to check it, and puts back the earlier Auto, level and mode, because writing a schedule makes the lamp switch to it. If the lamp was under manual control in a built-in cycle, it is left in `Custom Schedule 1` at the same level.
+Restoration checks the saved manual level even when Auto is on. If the lamp does not confirm the restored state, an error is shown; check the lamp.
 
 ### Copying and clearing schedules
 
@@ -185,7 +186,7 @@ The lamp clock is set to Home Assistant's local time after each login, when the 
 
 The lock only affects other phones and apps. Home Assistant logs in with the saved password, so everyone who can use the lamp there can still control it. The switch shows what the lamp reported at the last login. It is unknown for lamps that do not answer a login, and a change made in the app shows up after the next connection.
 
-After each command, Home Assistant disconnects and logs in again to check the result, so it takes a few seconds or longer. The lamp will not be locked if it refuses the saved password, because that would shut Home Assistant out. If a new password cannot be confirmed, the lamp may hold either the old or the new one, and Home Assistant keeps the old one. If it can no longer log in, enter the new password as the current one under **Configure > Password**.
+After each command, Home Assistant disconnects and logs in again to check the result, so it takes a few seconds or longer. The lamp will not be locked unless it confirms the saved password, because otherwise that could shut Home Assistant out. If a new password cannot be confirmed, the lamp may hold either the old or the new one, and Home Assistant keeps the old one. If it can no longer log in, enter the new password as the current one under **Configure > Password**.
 
 ## Supported Devices
 

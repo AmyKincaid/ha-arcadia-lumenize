@@ -193,6 +193,7 @@
       "lamp_not_loaded": "Diese Lampe ist nicht eingerichtet oder nicht geladen",
       "lamp_unreachable": "Keine Verbindung zur Lampe. Prüfe, ob sie Strom hat und die LumenIZE-App geschlossen ist",
       "password_rejected": "Die Lampe hat das in Home Assistant gespeicherte Passwort abgelehnt. Wenn es in der LumenIZE-App geändert wurde, gib das neue unter Konfigurieren > Passwort ein",
+      "login_not_confirmed": "Die Lampe hat die Anmeldung nicht bestätigt, daher wurde die Passwortsperre nicht eingeschaltet. Prüfe die Verbindung und versuche es erneut",
       "schedule_read_failed": "Die Lampe hat keinen vollständigen Zeitplan zurückgegeben",
       "schedule_in_use": "Dieser Zeitplan läuft gerade oder ist in der Zeitplan-Auswahl gewählt. Wähle dort einen anderen Zeitplan, bevor du diesen leerst",
       "schedule_mismatch": "Die Lampe hat einen anderen Zeitplan zurückgegeben als gesendet wurde. Vorheriger Zeitplan: {previous}",
@@ -273,6 +274,9 @@
     },
     "password_rejected": {
       "message": "Die Lampe hat das in Home Assistant gespeicherte Passwort abgelehnt. Wenn es in der LumenIZE-App geändert wurde, gib das neue unter Konfigurieren > Passwort ein"
+    },
+    "login_not_confirmed": {
+      "message": "Die Lampe hat die Anmeldung nicht bestätigt, daher wurde die Passwortsperre nicht eingeschaltet. Prüfe die Verbindung und versuche es erneut"
     },
     "schedule_read_failed": {
       "message": "Die Lampe hat keinen vollständigen Zeitplan zurückgegeben"

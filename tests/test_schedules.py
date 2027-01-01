@@ -746,6 +746,34 @@ async def test_state_that_cannot_be_restored_is_reported(make):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("eventually_restored", [False, True])
+async def test_restore_checks_manual_level_when_auto_stays_on(make, monkeypatch, eventually_restored):
+    lamp = FakeLamp()
+    lamp.auto, lamp.level, lamp.mode = True, 60, 5
+    device, _ = await make(lamp)
+    write = lamp.write_gatt_char
+    attempts = 0
+
+    async def ignore_restore(characteristic, packet, response=False):
+        nonlocal attempts
+        if packet[:2] == b"\x02\xf1":
+            attempts += 1
+            lamp.ignore_status_writes = not eventually_restored or attempts == 1
+        await write(characteristic, packet, response=response)
+
+    monkeypatch.setattr(lamp, "write_gatt_char", ignore_restore)
+    if eventually_restored:
+        assert await device.async_set_schedule(5, NEW) == OLD
+        assert state(lamp) == (True, 60, 5)
+        assert attempts > 1
+    else:
+        with pytest.raises(errors.ArcadiaError) as error:
+            await device.async_set_schedule(5, NEW)
+        assert error.value.translation_key == "restore_failed"
+        assert state(lamp) == (True, 33, 5)
+
+
+@pytest.mark.asyncio
 async def test_incomplete_read_prevents_write(make):
     device, lamp = await make()
     lamp.truncate_replies = True
@@ -814,6 +842,35 @@ async def test_schedule_used_by_auto_is_not_cleared(make):
     with pytest.raises(errors.ArcadiaError) as error:
         await device.async_clear_schedule(4)
     assert error.value.translation_key == "schedule_in_use"
+    assert lamp.sent(3, 0xF1) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("auto", [False, True])
+async def test_clear_waits_for_schedule_choice(make, monkeypatch, auto):
+    lamp = FakeLamp()
+    lamp.auto = auto
+    device, _ = await make(lamp)
+    entered, release = asyncio.Event(), asyncio.Event()
+    query = device._transport._query_status
+
+    async def blocked_query(client):
+        if not entered.is_set():
+            entered.set()
+            await release.wait()
+        return await query(client)
+
+    monkeypatch.setattr(device._transport, "_query_status", blocked_query)
+    choice = asyncio.create_task(device.async_choose_schedule(5))
+    await entered.wait()
+    clear = asyncio.create_task(device.async_clear_schedule(5))
+    await asyncio.sleep(0)
+    release.set()
+    await choice
+    with pytest.raises(errors.ArcadiaError) as error:
+        await clear
+    assert error.value.translation_key == "schedule_in_use"
+    assert lamp.schedules[5] == [tuple(point) for point in OLD]
     assert lamp.sent(3, 0xF1) == []
 
 

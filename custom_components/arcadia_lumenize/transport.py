@@ -278,6 +278,8 @@ class ArcadiaBleTransport:
         mode: int,
         points: list[SchedulePoint],
         describe: Callable[[list[SchedulePoint]], str],
+        *,
+        can_clear: Callable[[], bool] | None = None,
     ) -> list[SchedulePoint]:
         """Replace a custom schedule and return the previous one.
 
@@ -292,7 +294,10 @@ class ArcadiaBleTransport:
                 before = await self._query_status(client)
                 if before.mode is None:
                     raise ArcadiaError("no_status")
-                if not points and before.auto and before.mode == mode:
+                if not points and (
+                    (before.auto and before.mode == mode)
+                    or (can_clear is not None and not can_clear())
+                ):
                     raise ArcadiaError("schedule_in_use")
                 previous = await self._read_schedule(client, mode)
                 # Unknown until the lamp has returned the new schedule.
@@ -348,8 +353,11 @@ class ArcadiaBleTransport:
         """Switch the lock and check it on a new connection."""
         # An unlocked lamp can still refuse a wrong password. Locking it would
         # then shut Home Assistant out.
-        if enabled and self._login_accepted is False:
-            raise ArcadiaError("password_rejected")
+        if enabled:
+            if self._login_accepted is False:
+                raise ArcadiaError("password_rejected")
+            if self._login_accepted is not True:
+                raise ArcadiaError("login_not_confirmed")
         self._protected = None
         await self._send(client, lock_packet(enabled))
         await asyncio.sleep(COMMAND_SETTLE_DELAY)
@@ -399,10 +407,11 @@ class ArcadiaBleTransport:
                 await asyncio.sleep(PASSWORD_SETTLE_DELAY)
 
                 self._use_password(password)
-                if not await self._login_again():
-                    raise ArcadiaError("password_not_confirmed")
+                answered = await self._login_again()
                 # An unprotected lamp might accept any password.
-                confirmed = self._login_accepted is True and self._login_protected
+                confirmed = (
+                    answered and self._login_accepted is True and self._login_protected
+                )
                 if confirmed:
                     return
                 self._use_password(previous)
@@ -494,15 +503,17 @@ class ArcadiaBleTransport:
         self,
         client: BleakClientWithServiceCache,
         target: LampStatus,
+        *,
+        check_level: bool = False,
     ) -> bool:
         """Send Auto, level and mode, and return True once the lamp reports them."""
         await self._send(client, status_packet(target))
         for _ in range(CONFIRM_ATTEMPTS):
             await asyncio.sleep(COMMAND_SETTLE_DELAY)
             status = await self._query_status(client)
-            # With Auto on, the schedule decides the level.
+            # With Auto on, only restoration checks the saved manual level.
             if (status.auto, status.mode) == (target.auto, target.mode) and (
-                target.auto or status.level == target.level
+                (target.auto and not check_level) or status.level == target.level
             ):
                 return True
         return False
@@ -517,7 +528,7 @@ class ArcadiaBleTransport:
                 client = self._client
                 if client is None or not client.is_connected:
                     client = await self._prepare_command(restoring=True)
-                if await self._apply_status(client, target):
+                if await self._apply_status(client, target, check_level=True):
                     return True
             except ArcadiaError as exc:
                 _LOGGER.debug("Could not restore the lamp state yet: %r", exc)

@@ -185,6 +185,45 @@ async def test_lamp_without_a_login_reply_is_not_locked(make):  # noqa: F811
 
 
 @pytest.mark.asyncio
+async def test_lock_switch_requires_a_confirmed_login(make):  # noqa: F811
+    lamp = FakeLamp("5829")
+    lamp.protected = False
+    device, _ = await make(lamp)
+    device._transport._login_accepted = None
+    with pytest.raises(errors.ArcadiaError) as error:
+        await device.async_set_lock(True)
+    assert error.value.translation_key == "login_not_confirmed"
+    assert lamp.protected is False and lamp.sent(6, 0xF2) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("old_password_answers", [False, True])
+async def test_old_password_is_tried_when_new_password_gets_no_reply(
+    make, monkeypatch, old_password_answers
+):  # noqa: F811
+    device, lamp = await make()
+    lamp.ignore_lock_writes = True
+    reply = lamp.reply
+
+    def silent_login(data):
+        if data[:2] == [5, 0xF0] and (not data[2] or not old_password_answers):
+            return
+        reply(data)
+
+    monkeypatch.setattr(lamp, "reply", silent_login)
+    initial_logins = len(lamp.sent(5, 0xF0))
+    with pytest.raises(errors.ArcadiaError) as error:
+        await device.async_set_password("0417")
+    assert error.value.translation_key == (
+        "password_not_changed" if old_password_answers else "password_not_confirmed"
+    )
+    logins = lamp.sent(5, 0xF0)[initial_logins:]
+    assert any(packet[3:7] == digits("0417") for packet in logins)
+    assert any(packet[3:7] == digits("1234") for packet in logins)
+    assert device._transport.password == "1234"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("connection", ["persistent", "temporary"])
 async def test_lamp_that_does_not_come_back(make, monkeypatch, connection):  # noqa: F811
     device, lamp = await make(connection_mode=connection)
@@ -207,7 +246,7 @@ async def test_lamp_that_does_not_come_back(make, monkeypatch, connection):  # n
     assert error.value.translation_key == "password_not_confirmed"
     assert len(lamp.sent(5, 0x0F)) == 1
     assert transport._password == "1234" and device.locked is None
-    assert len(reconnects) == (connection == "persistent")
+    assert bool(reconnects) == (connection == "persistent")
     await transport.async_stop()
 
 
