@@ -437,6 +437,60 @@ async def test_new_password_turns_the_lock_on(hass, env):
     assert hass.states.get(sw).state=="on"
     assert await hass.config_entries.async_unload(e.entry_id)
 
+@pytest.mark.parametrize("mode",["persistent","temporary"])
+async def test_new_password_does_not_reload(hass, env, mode):
+    e=await start(hass,connection_mode=mode); lamp=env[-1]; o=hass.config_entries.options
+    device=hass.data[D][e.entry_id]; seen=[]
+    hass.bus.async_listen("state_changed",lambda ev: seen.append(ev.data["new_state"].state))
+    async def password(**data):
+        f=await o.async_init(e.entry_id)
+        f=await o.async_configure(f["flow_id"],{"next_step_id":"set_password"})
+        f=await o.async_configure(f["flow_id"],data)
+        assert f["type"]=="create_entry"
+        await hass.async_block_till_done(wait_background_tasks=False); await asyncio.sleep(.1)
+    await password(password="5829",new_password="0417",repeat_password="0417")
+    assert e.options["password"]=="0417" and lamp.password==bytes([0,4,1,7])
+    assert hass.data[D][e.entry_id] is device and "unavailable" not in seen
+    # The running connection logs in with the new password.
+    lamp.is_connected=False
+    assert await device.async_turn_on(40) and lamp.level==40 and lamp.logged_in
+    # It also works from a fresh start, and a correction still reloads.
+    assert await hass.config_entries.async_reload(e.entry_id)
+    assert lamp.logged_in
+    device=hass.data[D][e.entry_id]
+    await password(password="1111")
+    assert hass.data[D][e.entry_id] is not device and not lamp.logged_in
+    assert await hass.config_entries.async_unload(e.entry_id)
+
+async def test_settings_that_do_not_reload(hass, env):
+    from homeassistant.helpers import device_registry as dr
+    e=await start(hass,connection_mode="temporary",status_polling=True,status_poll_interval=30,lamp_type="led_bar")
+    lamp=env[-1]; o=hass.config_entries.options; device=hass.data[D][e.entry_id]; seen=[]
+    hass.bus.async_listen("state_changed",lambda ev: seen.append(ev.data["new_state"].state))
+    model=lambda: dr.async_entries_for_config_entry(dr.async_get(hass),e.entry_id)[0].model
+    async def settings(**data):
+        f=await o.async_init(e.entry_id)
+        f=await o.async_configure(f["flow_id"],{"next_step_id":"settings"})
+        f=await o.async_configure(f["flow_id"],{"lamp_type":"pro_t5","connection_mode":"temporary","status_polling":True,"status_poll_interval":30,**data})
+        assert f["type"]=="create_entry"
+        await hass.async_block_till_done(wait_background_tasks=False); await asyncio.sleep(.1)
+    before=model(); await settings()
+    assert model()==device.model!=before
+    first=device._status_poll_coordinator
+    await settings(status_poll_interval=45)
+    poll=device._status_poll_coordinator
+    assert poll is not first and poll.update_interval.total_seconds()==45 and first._unsub_refresh is None
+    # The new interval really polls the lamp.
+    polls=len(lamp.sent(2,0x0F)); await poll.async_refresh(); assert len(lamp.sent(2,0x0F))>polls
+    await settings(status_polling=False)
+    assert device._status_poll_coordinator is None and poll._unsub_refresh is None
+    await settings()
+    assert device._status_poll_coordinator.last_update_success
+    assert hass.data[D][e.entry_id] is device and "unavailable" not in seen
+    await settings(connection_mode="persistent")
+    assert hass.data[D][e.entry_id] is not device
+    assert await hass.config_entries.async_unload(e.entry_id)
+
 async def test_window_closed_during_password_change(hass, env):
     from homeassistant.data_entry_flow import UnknownFlow
     e=await start(hass); lamp=env[-1]; before=dict(e.options); o=hass.config_entries.options

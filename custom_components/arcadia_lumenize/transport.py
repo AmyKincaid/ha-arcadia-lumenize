@@ -415,6 +415,11 @@ class ArcadiaBleTransport:
                     self._use_password(previous)
                 self._mark_activity()
 
+    @property
+    def password(self) -> str:
+        """Return the password used to log in. Never log it."""
+        return self._password
+
     def _use_password(self, password: str) -> None:
         self._password = password
         self._init_packet = build_init_packet(password)

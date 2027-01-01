@@ -70,7 +70,7 @@ class ArcadiaBleDevice:
     ) -> None:
         self.hass = hass
         self.address = address
-        self.model = LAMP_MODELS[lamp_type]
+        self.set_lamp_type(lamp_type)
         self._connection_mode = normalize_connection_mode(connection_mode)
         self._temporary_mode = self._connection_mode == CONNECTION_MODE_TEMPORARY
         self._status_polling = status_polling
@@ -120,14 +120,25 @@ class ArcadiaBleDevice:
         )
 
         self._status_poll_coordinator: DataUpdateCoordinator[bool] | None = None
+        self._create_status_poll_coordinator()
+
+    def _create_status_poll_coordinator(self) -> None:
         if self._temporary_mode and self._status_polling:
             self._status_poll_coordinator = DataUpdateCoordinator(
-                hass,
+                self.hass,
                 _LOGGER,
-                name=f"arcadia_lumenize_status_poll_{address}",
+                name=f"arcadia_lumenize_status_poll_{self.address}",
                 update_method=self.async_request_status_update,
                 update_interval=timedelta(seconds=self._status_poll_interval),
             )
+
+    def set_lamp_type(self, lamp_type: str) -> None:
+        """Set the lamp type, which only decides the model name shown."""
+        self.model = LAMP_MODELS[lamp_type]
+
+    @property
+    def connection_mode(self) -> str:
+        return self._connection_mode
 
     @property
     def available(self) -> bool:
@@ -158,6 +169,11 @@ class ArcadiaBleDevice:
     def schedule_mode(self) -> int | None:
         """Return the mode that runs, or will run, when Auto is on."""
         return self._schedule_mode
+
+    @property
+    def password(self) -> str:
+        """Return the password the lamp connection uses. Never log it."""
+        return self._transport.password
 
     @property
     def locked(self) -> bool | None:
@@ -251,12 +267,7 @@ class ArcadiaBleDevice:
             self._status_poll_interval if self._temporary_mode and self._status_polling else 0,
         )
         self._refresh_passive_presence()
-        if self._status_poll_coordinator is not None:
-            if self._status_poll_unsub is None:
-                self._status_poll_unsub = self._status_poll_coordinator.async_add_listener(
-                    lambda: None
-                )
-            await self._status_poll_coordinator.async_refresh()
+        await self._start_status_polling()
         if self._presence_task is None or self._presence_task.done():
             self._presence_task = self.hass.async_create_background_task(
                 self._presence_worker(),
@@ -266,11 +277,7 @@ class ArcadiaBleDevice:
 
     async def async_stop(self) -> None:
         self._stopping = True
-        if self._status_poll_unsub is not None:
-            self._status_poll_unsub()
-            self._status_poll_unsub = None
-        if self._status_poll_coordinator is not None:
-            await self._status_poll_coordinator.async_shutdown()
+        await self._stop_status_polling()
         if self._presence_task is not None and not self._presence_task.done():
             self._presence_task.cancel()
             try:
@@ -279,6 +286,34 @@ class ArcadiaBleDevice:
                 pass
         self._presence_task = None
         await self._transport.async_stop()
+
+    async def _start_status_polling(self) -> None:
+        if self._status_poll_coordinator is not None:
+            if self._status_poll_unsub is None:
+                self._status_poll_unsub = self._status_poll_coordinator.async_add_listener(
+                    lambda: None
+                )
+            await self._status_poll_coordinator.async_refresh()
+
+    async def _stop_status_polling(self) -> None:
+        if self._status_poll_unsub is not None:
+            self._status_poll_unsub()
+            self._status_poll_unsub = None
+        if self._status_poll_coordinator is not None:
+            await self._status_poll_coordinator.async_shutdown()
+
+    async def async_set_status_polling(self, enabled: bool, interval: int) -> None:
+        """Change status polling without a new connection."""
+        if (enabled, interval) == (self._status_polling, self._status_poll_interval):
+            return
+        self._status_polling = enabled
+        self._status_poll_interval = interval
+        await self._stop_status_polling()
+        self._status_poll_coordinator = None
+        if self._stopping:
+            return
+        self._create_status_poll_coordinator()
+        await self._start_status_polling()
 
     async def async_request_status_update(self) -> bool:
         """Actively query current lamp status via BLE and notify listeners on success."""
