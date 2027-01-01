@@ -51,10 +51,16 @@ async def test_existing_light_then_options(hass, env):
     for bad in ("123","abcd"):
         f=await hass.config_entries.options.async_init(e.entry_id)
         assert f["type"]=="menu" and f["menu_options"]==["settings","edit_schedule","set_password"]
-        f=await hass.config_entries.options.async_configure(f["flow_id"],{"next_step_id":"settings"})
-        r=await hass.config_entries.options.async_configure(f["flow_id"],{"password":bad,"connection_mode":"persistent","status_polling":False,"status_poll_interval":30})
+        f=await hass.config_entries.options.async_configure(f["flow_id"],{"next_step_id":"set_password"})
+        r=await hass.config_entries.options.async_configure(f["flow_id"],{"password":bad})
         assert r["type"]=="form" and r["errors"]=={"password":"invalid_password"}
-        r=await hass.config_entries.options.async_configure(f["flow_id"],{"lamp_type":"pro_t5","password":"5829","connection_mode":"persistent","status_polling":False,"status_poll_interval":30})
+        r=await hass.config_entries.options.async_configure(f["flow_id"],{"password":"5829"})
+        assert r["type"]=="create_entry" and e.options["password"]=="5829"
+        # The settings form does not show the password, and keeps it.
+        f=await hass.config_entries.options.async_init(e.entry_id)
+        f=await hass.config_entries.options.async_configure(f["flow_id"],{"next_step_id":"settings"})
+        assert "password" not in f["data_schema"].schema
+        r=await hass.config_entries.options.async_configure(f["flow_id"],{"lamp_type":"pro_t5","connection_mode":"persistent","status_polling":False,"status_poll_interval":30})
         assert r["type"]=="create_entry" and e.options["password"]=="5829"
     await hass.async_block_till_done(wait_background_tasks=False); await asyncio.sleep(.1)
     await hass.services.async_call("light","turn_on",{"entity_id":lid,"brightness_pct":60},blocking=True)
@@ -158,7 +164,7 @@ async def test_light_follows_schedule_with_auto_on(hass, env):
     sw,se,li=entity(hass,"switch"),entity(hass,"select"),entity(hass,"light")
     await hass.services.async_call("switch","turn_on",{"entity_id":sw},blocking=True)
     assert lamp.level==100 and hass.states.get(li).state=="off"
-    await hass.services.async_call("select","select_option",{"entity_id":se,"option":"Custom Mode 2"},blocking=True)
+    await hass.services.async_call("select","select_option",{"entity_id":se,"option":"Custom Schedule 2"},blocking=True)
     assert hass.states.get(li).state=="on" and hass.states.get(li).attributes["brightness"]==round(.72*255)
     await hass.services.async_call("select","select_option",{"entity_id":se,"option":"Light Cycle 1"},blocking=True)
     assert hass.states.get(li).state=="unknown"
@@ -176,13 +182,22 @@ async def test_restore_after_restart(hass, env):
     assert li.state=="on" and li.attributes["brightness"]==round(.8*255)
     assert await hass.config_entries.async_unload(e.entry_id)
 
+@pytest.mark.parametrize("stored,shown",[("Custom Mode 4","Custom Schedule 4"),("unavailable","Custom Schedule 1")])
+async def test_restore_old_name(hass, env, stored, shown):
+    from homeassistant.core import State
+    from pytest_homeassistant_custom_component.common import mock_restore_cache
+    mock_restore_cache(hass,[State("select.t5_schedule",stored)])
+    e=await start(hass)
+    assert hass.states.get(entity(hass,"select")).state==shown
+    assert await hass.config_entries.async_unload(e.entry_id)
+
 async def test_schedule_actions(hass, env):
     from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
     e=await start(hass); lamp=env[-1]; lamp.auto,lamp.mode,lamp.level=True,1,55
     async def do(name,**data):
-        return await hass.services.async_call(D,name,{"config_entry_id":e.entry_id,"mode":"Custom Mode 3",**data},blocking=True,return_response=True)
-    assert await do("get_schedule")=={"mode":"Custom Mode 3","points":OLD}
-    assert await do("set_schedule",points=NEW)=={"mode":"Custom Mode 3","points":NEW,"previous_points":OLD}
+        return await hass.services.async_call(D,name,{"config_entry_id":e.entry_id,"mode":"Custom Schedule 3",**data},blocking=True,return_response=True)
+    assert await do("get_schedule")=={"mode":"Custom Schedule 3","points":OLD}
+    assert await do("set_schedule",points=NEW)=={"mode":"Custom Schedule 3","points":NEW,"previous_points":OLD}
     assert lamp.schedules[4]==[(7,30,100),(21,0,0)] and (lamp.auto,lamp.mode,lamp.level)==(True,1,55)
     # The backup in the response can be sent back as it is.
     await do("set_schedule",points=OLD)
@@ -205,7 +220,7 @@ async def test_only_admins_write_schedules(hass, env, group, allowed):
     user=await hass.auth.async_create_user("Someone",group_ids=[group])
     e=await start(hass); lamp=env[-1]; before=list(lamp.schedules[4])
     def write(context):
-        return hass.services.async_call(D,"set_schedule",{"config_entry_id":e.entry_id,"mode":"Custom Mode 3","points":NEW},blocking=True,context=context)
+        return hass.services.async_call(D,"set_schedule",{"config_entry_id":e.entry_id,"mode":"Custom Schedule 3","points":NEW},blocking=True,context=context)
     if allowed:
         await write(Context(user_id=user.id))
     else:
@@ -223,7 +238,8 @@ async def test_edit_schedule_form(hass, env):
     f=await o.async_init(e.entry_id)
     f=await o.async_configure(f["flow_id"],{"next_step_id":"edit_schedule"})
     assert f["step_id"]=="edit_schedule"
-    f=await o.async_configure(f["flow_id"],{"mode":"Custom Mode 5"})
+    f=await o.async_configure(f["flow_id"],{"mode":"Custom Schedule 5"})
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"schedule_points"})
     shown=lambda r: next(k.description["suggested_value"] for k in r["data_schema"].schema)
     assert f["step_id"]=="schedule_points" and shown(f)==[{"time":"08:00:00","percent":50},{"time":"20:00:00","percent":0}]
     field=next(iter(f["data_schema"].schema.values())).serialize()["selector"]["object"]
@@ -236,24 +252,127 @@ async def test_edit_schedule_form(hass, env):
     before=list(lamp.schedules[6])
     off,on,noon={"time":"21:00:00","percent":0},{"time":"07:30:00","percent":100},{"time":"12:00:00","percent":51}
     f=await o.async_configure(f["flow_id"],{"points":[off,on]})
-    assert f["step_id"]=="review_schedule" and not f["errors"] and shown(f)==[on,off]
-    # A change during the review is sorted and shown again, not written.
-    f=await o.async_configure(f["flow_id"],{"points":[on,off,noon]})
-    assert f["step_id"]=="review_schedule" and shown(f)==[on,noon,off]
-    f=await o.async_configure(f["flow_id"],{"points":[on,on]})
-    assert f["step_id"]=="review_schedule" and f["errors"]=={"base":"schedule_duplicate_time"} and shown(f)==[on,on]
-    f=await o.async_configure(f["flow_id"],{})
-    assert f["step_id"]=="review_schedule" and f["errors"]=={"base":"schedule_empty"}
-    assert lamp.schedules[6]==before
+    assert f["step_id"]=="review_schedule" and f["menu_options"]==["write_schedule","change_points","cancel_schedule"]
+    assert f["description_placeholders"]=={"mode":"Custom Schedule 5","points":table("08:00 50%","20:00 0%"),"new_points":table("07:30 100%","21:00 0%")}
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"change_points"})
+    assert f["step_id"]=="schedule_points" and shown(f)==[on,off]
+    # 52% has the same level as 51%, but is shown as entered.
+    f=await o.async_configure(f["flow_id"],{"points":[on,off,{**noon,"percent":52.0}]})
+    assert f["description_placeholders"]["new_points"]==table("07:30 100%","12:00 52%","21:00 0%")
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"cancel_schedule"})
+    assert f["step_id"]=="edit_schedule" and not f["errors"]
+    assert lamp.schedules[6]==before and lamp.sent(3,0xF1)==[]
+    # After cancelling, Edit starts from the lamp's own steps again.
+    f=await o.async_configure(f["flow_id"],{"mode":"Custom Schedule 5"})
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"schedule_points"})
+    assert shown(f)==[{"time":"08:00:00","percent":50},{"time":"20:00:00","percent":0}]
+    f=await o.async_configure(f["flow_id"],{"points":[on,noon,off]})
     # A failed write keeps the points, so it can be tried again.
     lamp.ignore_schedule_writes=True
-    f=await o.async_configure(f["flow_id"],{"points":[on,noon,off]})
-    assert f["step_id"]=="review_schedule" and f["errors"]=={"base":"schedule_mismatch"} and shown(f)==[on,noon,off]
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"write_schedule"})
+    assert f["step_id"]=="schedule_points" and f["errors"]=={"base":"schedule_mismatch"} and shown(f)==[on,noon,off]
     lamp.ignore_schedule_writes=False
     f=await o.async_configure(f["flow_id"],{"points":[on,noon,off]})
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"write_schedule"})
     assert f["type"]=="create_entry" and lamp.schedules[6]==[(7,30,100),(12,0,73),(21,0,0)]
     # Saving a schedule does not change the options or reload the lamp.
     assert dict(e.options)==options and len(env)==1
+    assert await hass.config_entries.async_unload(e.entry_id)
+
+def table(*steps):
+    """The expected HTML for up to three steps."""
+    cells="".join("<td>{} <b>{}</b></td>".format(*s.split(" ",1)) for s in steps)+"<td></td>"*(3-len(steps))
+    return f'<table role="presentation" width="100%"><tr>{cells}</tr></table>'
+
+def test_steps_table():
+    from custom_components.arcadia_lumenize.config_flow import _steps_table
+    for count,rows in ((1,1),(3,1),(4,2),(16,6),(48,16)):
+        html=_steps_table([(f"{i//2:02d}:{i%2*30:02d}","5%") for i in range(count)])
+        # A blank line would end the HTML block in Markdown.
+        assert html.count("<tr>")==rows and html.count("<td>")==rows*3 and "\n" not in html
+        assert html.count("<b>")==count
+
+def labels(form):
+    field=next(iter(form["data_schema"].schema.values()))
+    return [x["label"] for x in field.config["options"]]
+
+@pytest.mark.parametrize("lang,empty,point,points",[("en","empty","step","steps"),("de","leer","Schritt","Schritte")])
+async def test_schedule_list(hass, env, lang, empty, point, points):
+    hass.config.language=lang
+    e=await start(hass); lamp=env[-1]; lamp.schedules[3]=[]; lamp.schedules[4]=[(9,0,72)]
+    o=hass.config_entries.options
+    f=await o.async_init(e.entry_id)
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"edit_schedule"})
+    assert labels(f)==[f"Custom Schedule 1 (2 {points})",f"Custom Schedule 2 ({empty})",f"Custom Schedule 3 (1 {point})",f"Custom Schedule 4 (2 {points})",f"Custom Schedule 5 (2 {points})"]
+    assert f["description_placeholders"]["copied"]=="-"
+    f=await o.async_configure(f["flow_id"],{"mode":"Custom Schedule 2"})
+    assert f["type"]=="menu" and f["menu_options"]==["schedule_points","cancel_schedule"]
+    assert lamp.sent(3,0xF1)==[]
+    assert await hass.config_entries.async_unload(e.entry_id)
+
+async def test_copy_paste_and_clear(hass, env):
+    e=await start(hass); lamp=env[-1]; options=dict(e.options); o=hass.config_entries.options
+    # A level without a percentage must survive the copy.
+    lamp.schedules[4]=[(9,0,20),(10,0,72)]; lamp.schedules[3]=[]
+    async def pick(name):
+        f=await o.async_init(e.entry_id)
+        f=await o.async_configure(f["flow_id"],{"next_step_id":"edit_schedule"})
+        return await o.async_configure(f["flow_id"],{"mode":name})
+    f=await pick("Custom Schedule 3")
+    assert f["menu_options"]==["schedule_points","copy_schedule","clear_schedule","cancel_schedule"]
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"copy_schedule"})
+    assert f["step_id"]=="edit_schedule" and f["description_placeholders"]["copied"]=="Custom Schedule 3"
+    o.async_abort(f["flow_id"])
+    # The copy outlives the window, and the lamp's own schedule.
+    lamp.schedules[4]=[(1,0,0)]
+    f=await pick("Custom Schedule 2")
+    assert f["menu_options"]==["schedule_points","paste_schedule","cancel_schedule"]
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"paste_schedule"})
+    assert f["step_id"]=="paste_schedule" and lamp.sent(3,0xF1)==[]
+    assert f["description_placeholders"]=={"mode":"Custom Schedule 2","points":"empty","copied":"Custom Schedule 3","new_points":table("09:00 level 20","10:00 50%")}
+    async def paste_again(f):
+        f=await o.async_configure(f["flow_id"],{"mode":"Custom Schedule 2"})
+        return await o.async_configure(f["flow_id"],{"next_step_id":"paste_schedule"})
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"cancel_schedule"})
+    assert f["step_id"]=="edit_schedule" and not f["errors"] and lamp.sent(3,0xF1)==[]
+    f=await paste_again(f)
+    lamp.ignore_schedule_writes=True
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"write_copy"})
+    # What the lamp holds after a failed write is not known for certain.
+    assert f["step_id"]=="edit_schedule" and f["errors"]=={"base":"schedule_mismatch"} and labels(f)[1]=="Custom Schedule 2"
+    lamp.ignore_schedule_writes=False
+    f=await paste_again(f)
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"write_copy"})
+    assert f["step_id"]=="edit_schedule" and not f["errors"] and lamp.schedules[3]==[(9,0,20),(10,0,72)]
+    assert labels(f)[1]=="Custom Schedule 2 (2 steps)"
+    # This level cannot be edited as a percentage.
+    f=await pick("Custom Schedule 2")
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"schedule_points"})
+    assert f["step_id"]=="edit_schedule" and f["errors"]=={"base":"schedule_unknown_level"}
+    f=await o.async_configure(f["flow_id"],{"mode":"Custom Schedule 2"})
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"clear_schedule"})
+    assert f["step_id"]=="clear_schedule" and f["menu_options"]==["clear_confirmed","cancel_schedule"] and lamp.schedules[3]
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"clear_confirmed"})
+    assert f["step_id"]=="edit_schedule" and not f["errors"] and lamp.schedules[3]==[]
+    assert labels(f)[1]=="Custom Schedule 2 (empty)"
+    # The same window goes on working after that.
+    f=await o.async_configure(f["flow_id"],{"mode":"Custom Schedule 2"})
+    assert f["menu_options"]==["schedule_points","paste_schedule","cancel_schedule"] and f["description_placeholders"]["points"]=="empty"
+    # Custom Schedule 1 is the one shown in the picker.
+    f=await pick("Custom Schedule 1")
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"clear_schedule"})
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"clear_confirmed"})
+    assert f["step_id"]=="edit_schedule" and f["errors"]=={"base":"schedule_in_use"} and lamp.schedules[2]
+    assert labels(f)[0]=="Custom Schedule 1 (2 steps)"
+    assert dict(e.options)==options and len(env)==1
+    assert await hass.config_entries.async_unload(e.entry_id)
+
+async def test_one_unreadable_schedule(hass, env):
+    e=await start(hass); lamp=env[-1]; o=hass.config_entries.options; del lamp.schedules[4]
+    f=await o.async_init(e.entry_id)
+    with patch(T+".transport.SCHEDULE_REPLY_TIMEOUT",.01):
+        f=await o.async_configure(f["flow_id"],{"next_step_id":"edit_schedule"})
+    assert not f["errors"] and labels(f)[2]=="Custom Schedule 3" and labels(f)[4]=="Custom Schedule 5 (2 steps)"
     assert await hass.config_entries.async_unload(e.entry_id)
 
 async def test_form_shows_rejected_password(hass, env):
@@ -261,7 +380,8 @@ async def test_form_shows_rejected_password(hass, env):
     o=hass.config_entries.options
     f=await o.async_init(e.entry_id)
     f=await o.async_configure(f["flow_id"],{"next_step_id":"edit_schedule"})
-    f=await o.async_configure(f["flow_id"],{"mode":"Custom Mode 1"})
+    assert f["step_id"]=="edit_schedule" and f["errors"]=={"base":"password_rejected"}
+    f=await o.async_configure(f["flow_id"],{"mode":"Custom Schedule 1"})
     assert f["step_id"]=="edit_schedule" and f["errors"]=={"base":"password_rejected"}
     assert await hass.config_entries.async_unload(e.entry_id)
 
@@ -271,7 +391,7 @@ async def test_new_labels(hass, env, lang, auto, schedule):
     P=f"component.{D}."
     n=await async_get_translations(hass,lang,"entity",[D])
     assert (n[P+"entity.switch.auto.name"],n[P+"entity.select.schedule.name"])==(auto,schedule)
-    for category,key in (("services","services.set_schedule.fields.points.name"),("exceptions","exceptions.schedule_empty.message"),("options","options.step.init.menu_options.edit_schedule"),("options","options.step.review_schedule.submit"),("selector","selector.schedule_points.fields.percent.name")):
+    for category,key in (("services","services.set_schedule.fields.points.name"),("exceptions","exceptions.schedule_empty.message"),("options","options.step.init.menu_options.edit_schedule"),("options","options.step.review_schedule.menu_options.write_schedule"),("options","options.step.schedule_action.menu_options.clear_schedule"),("selector","selector.schedule_points.fields.percent.name")):
         assert P+key in await async_get_translations(hass,lang,category,[D])
 
 async def test_password_lock(hass, env):
@@ -287,14 +407,18 @@ async def test_set_password_form(hass, env):
     e=await start(hass); lamp=env[-1]; before=dict(e.options); o=hass.config_entries.options
     f=await o.async_init(e.entry_id)
     f=await o.async_configure(f["flow_id"],{"next_step_id":"set_password"})
-    for new,repeat,errors in (("12","12",{"new_password":"invalid_password"}),("0417","0418",{"repeat_password":"password_mismatch"})):
-        f=await o.async_configure(f["flow_id"],{"new_password":new,"repeat_password":repeat})
+    assert next(k.default() for k in f["data_schema"].schema if k=="password")=="5829"
+    # A correction and a new password at once would use the wrong login.
+    f=await o.async_configure(f["flow_id"],{"password":"1111","new_password":"0417","repeat_password":"0417"})
+    assert f["errors"]=={"password":"password_save_first"} and lamp.sent(5,0x0F)==[]
+    for new,repeat,errors in (("","0417",{"new_password":"invalid_password"}),("12","12",{"new_password":"invalid_password"}),("0417","0418",{"repeat_password":"password_mismatch"})):
+        f=await o.async_configure(f["flow_id"],{"password":"5829","new_password":new,"repeat_password":repeat})
         assert f["errors"]==errors and lamp.sent(5,0x0F)==[]
     lamp.ignore_lock_writes=True
-    f=await o.async_configure(f["flow_id"],{"new_password":"0417","repeat_password":"0417"})
+    f=await o.async_configure(f["flow_id"],{"password":"5829","new_password":"0417","repeat_password":"0417"})
     assert f["errors"]=={"base":"password_not_changed"} and dict(e.options)==before
     lamp.ignore_lock_writes=False
-    f=await o.async_configure(f["flow_id"],{"new_password":"0417","repeat_password":"0417"})
+    f=await o.async_configure(f["flow_id"],{"password":"5829","new_password":"0417","repeat_password":"0417"})
     assert f["type"]=="create_entry" and dict(e.options)=={**before,"password":"0417"}
     await hass.async_block_till_done(wait_background_tasks=False); await asyncio.sleep(.1)
     assert lamp.password==bytes([0,4,1,7]) and lamp.logged_in

@@ -29,7 +29,7 @@ def test_entity_translations_exist() -> None:
 
 @pytest.mark.parametrize("translation", ["strings.json", "translations/en.json", "translations/de.json"])
 @pytest.mark.parametrize(
-    "section,step", [("config", "user"), ("config", "bluetooth_confirm"), ("options", "settings")]
+    "section,step", [("config", "user"), ("config", "bluetooth_confirm"), ("options", "set_password")]
 )
 def test_password_help_is_present_in_each_form(translation, section, step) -> None:
     data = json.loads((INTEGRATION_PATH / translation).read_text(encoding="utf-8"))
@@ -56,6 +56,17 @@ def test_translations_match_strings() -> None:
     strings = _load("strings.json")
     assert _load("translations/en.json") == strings
     assert _flatten(_load("translations/de.json")) == _flatten(strings)
+
+
+@pytest.mark.parametrize("translation", ["strings.json", "translations/de.json"])
+def test_menu_titles_have_no_placeholders(translation) -> None:
+    # Home Assistant fills them in for the description of a menu, not for its title.
+    steps = _load(translation)["options"]["step"]
+    menus = {name for name, step in steps.items() if "menu_options" in step}
+    assert menus == {
+        "init", "schedule_action", "paste_schedule", "clear_schedule", "review_schedule",
+    }
+    assert not any("{" in steps[name]["title"] for name in menus)
 
 
 def test_every_error_has_a_message() -> None:

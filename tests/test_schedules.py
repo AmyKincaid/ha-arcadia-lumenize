@@ -85,6 +85,11 @@ def test_packets():
     assert not any(packet[10:148]) and packet[148:].hex() == "0f000030"
 
 
+def test_clear_packet():
+    packet = protocol.schedule_write_packet(6, [])
+    assert packet == bytes([3, 0xF1, 6, 0]) + bytes(144) + bytes([0x0F, 0, 0, 0x30])
+
+
 def test_status_packet_needs_a_mode():
     with pytest.raises(ValueError):
         protocol.status_packet(Status(True, 50, None))
@@ -623,6 +628,63 @@ async def test_rejected_password_blocks_new_commands(make):
     assert {packet[:2] for packet in lamp.writes} == {b"\x05\xf0", b"\x02\x0f"}
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("before", [(True, 60, 3), (False, 40, 3)])
+async def test_clear_schedule(make, before):
+    lamp = FakeLamp()
+    lamp.auto, lamp.level, lamp.mode = before
+    device, _ = await make(lamp)
+    assert await device.async_clear_schedule(5) == OLD
+    assert lamp.schedules == {
+        mode: [] if mode == 5 else [tuple(point) for point in OLD] for mode in range(2, 7)
+    }
+    assert await device.async_get_schedule(5) == []
+    assert state(lamp) == before
+
+
+@pytest.mark.asyncio
+async def test_schedule_used_by_auto_is_not_cleared(make):
+    device, lamp = await make()
+    await device.async_choose_schedule(5)  # Auto is off, so this is for later
+    with pytest.raises(errors.ArcadiaError) as error:
+        await device.async_clear_schedule(5)
+    assert error.value.translation_key == "schedule_in_use"
+    # The app has started another schedule that Home Assistant does not know of.
+    lamp.auto, lamp.mode = True, 4
+    with pytest.raises(errors.ArcadiaError) as error:
+        await device.async_clear_schedule(4)
+    assert error.value.translation_key == "schedule_in_use"
+    assert lamp.sent(3, 0xF1) == []
+
+
+@pytest.mark.asyncio
+async def test_lamp_that_refuses_to_clear(make):
+    device, lamp = await make()
+    lamp.ignore_schedule_writes = True
+    with pytest.raises(errors.ArcadiaError) as error:
+        await device.async_clear_schedule(5)
+    assert error.value.translation_key == "schedule_mismatch"
+    assert error.value.translation_placeholders == {"previous": "08:00=50, 20:00=0"}
+    assert state(lamp) == (False, 80, 2)
+
+
+@pytest.mark.asyncio
+async def test_only_clear_removes_all_points(make):
+    device, lamp = await make()
+    with pytest.raises(protocol.ScheduleError):
+        await device.async_set_schedule(5, [])
+    assert lamp.sent(3, 0xF1) == []
+
+
+def test_schedule_names():
+    assert [protocol.mode_from_name(name) for name in protocol.MODE_NAMES] == list(range(7))
+    # The names from the app, also used by earlier versions.
+    assert protocol.mode_from_name("Custom Mode 5") == 6
+    for bad in ("unavailable", "Custom Mode 6", None):
+        with pytest.raises(protocol.ScheduleError):
+            protocol.mode_from_name(bad)
+
+
 # --- Actions -------------------------------------------------------------------
 
 
@@ -640,13 +702,13 @@ async def test_actions(make):
     device, lamp = await make()
     old = [{"time": "08:00", "percent": 50}, {"time": "20:00", "percent": 0}]
     new = [{"time": "07:00", "percent": 1}]
-    assert await services.async_get_schedule(call(device, mode="Custom Mode 2")) == {
-        "mode": "Custom Mode 2",
+    assert await services.async_get_schedule(call(device, mode="Custom Schedule 2")) == {
+        "mode": "Custom Schedule 2",
         "points": old,
     }
     assert await services.async_set_schedule(
-        call(device, mode="Custom Mode 2", points=new)
-    ) == {"mode": "Custom Mode 2", "points": new, "previous_points": old}
+        call(device, mode="Custom Schedule 2", points=new)
+    ) == {"mode": "Custom Schedule 2", "points": new, "previous_points": old}
     assert lamp.schedules[3] == [(7, 0, 45)]
 
 
@@ -655,9 +717,9 @@ async def test_actions(make):
     "data,key",
     [
         ({"mode": "Light Cycle 1"}, "mode_not_editable"),
-        ({"mode": "Custom Mode 6"}, "mode_unknown"),
-        ({"mode": "Custom Mode 1", "points": []}, "schedule_empty"),
-        ({"mode": "Custom Mode 1", "config_entry_id": "other"}, "lamp_not_loaded"),
+        ({"mode": "Custom Schedule 6"}, "mode_unknown"),
+        ({"mode": "Custom Schedule 1", "points": []}, "schedule_empty"),
+        ({"mode": "Custom Schedule 1", "config_entry_id": "other"}, "lamp_not_loaded"),
     ],
 )
 async def test_actions_reject_bad_input(make, data, key):

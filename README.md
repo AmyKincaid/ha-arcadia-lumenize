@@ -11,7 +11,7 @@ This integration adds local Bluetooth support for Arcadia / LumenIZE LED bar dev
 - Supports brightness control
 - `Auto` switch to let the lamp follow its own schedule
 - `Schedule` picker for the seven modes in the LumenIZE app
-- Reading and editing the five custom schedules
+- Reading, editing, copying and clearing the five custom schedules
 - Keeps the lamp clock in step with Home Assistant
 - `Password lock` switch and setting the lamp password, like the padlock in the app
 - Auto-discovery via Bluetooth when the device is connectable
@@ -55,11 +55,11 @@ If the device is not discovered automatically, enter the Bluetooth MAC address m
 
 ### Lamp type
 
-Choose LumenIZE LED Bar or LumenIZE Pro T5 UVB during setup or later under Configure > Connection and saved password. For discovered lamps, the type is preselected from the Bluetooth name (`Arcadia1` for the LED Bar, `Arcadia2` for the Pro T5) and can be changed. This only sets the model shown in Home Assistant.
+Choose LumenIZE LED Bar or LumenIZE Pro T5 UVB during setup or later under Configure > Settings. For discovered lamps, the type is preselected from the Bluetooth name (`Arcadia1` for the LED Bar, `Arcadia2` for the Pro T5) and can be changed. This only sets the model shown in Home Assistant.
 
 ### Lamp password
 
-The four-digit lamp password setting is available during setup and later under Settings > Devices & Services > Arcadia LumenIZE > Configure > Connection and saved password. Not all lamps support custom passwords. Leave the default `1234` unchanged unless you have set a custom password for the lamp in the LumenIZE app. This setting must match the lamp's password; it does not change the password on the lamp. To change that, see [Password lock](#password-lock). If a protected lamp refuses it, the `BLE status` sensor shows `password_rejected` and no commands are sent.
+The four-digit lamp password setting is available during setup and later under Settings > Devices & Services > Arcadia LumenIZE > Configure > Password, where the eye icon shows it. Not all lamps support custom passwords. Leave the default `1234` unchanged unless you have set a custom password for the lamp in the LumenIZE app. The current password must match the lamp's; editing it does not change the password on the lamp. To change that, see [Password lock](#password-lock). If a protected lamp refuses it, the `BLE status` sensor shows `password_rejected` and no commands are sent.
 
 ### Connection mode option
 
@@ -103,7 +103,7 @@ If this happens repeatedly while using `Persistent (always connected)`, switch t
 
 ### Link on the device page
 
-The link to visit the device on its device page opens the Arcadia LumenIZE integration page. Select **Configure** there to change the settings, edit a schedule or set the lamp password.
+The link to visit the device on its device page opens the Arcadia LumenIZE integration page. Select **Configure** there to change the settings, manage the schedules or set the lamp password.
 
 ## Auto and schedules
 
@@ -114,31 +114,41 @@ The lamp stores its schedules itself and keeps following them without Home Assis
 ### Auto switch and schedule picker
 
 - **Auto** on lets the lamp follow the chosen schedule. Auto off keeps the level of the running custom schedule. If that level is not known, for example in a Light Cycle, the lamp is turned off. The switch shows what the lamp reports, and is unknown until the first status.
-- **Schedule** chooses between `Light Cycle 1`, `Light Cycle 2` and `Custom Mode 1` to `Custom Mode 5`. With Auto on, the lamp changes schedule immediately. With Auto off, the choice is only remembered until you turn Auto on.
+- **Schedule** chooses between `Light Cycle 1`, `Light Cycle 2` and `Custom Schedule 1` to `Custom Schedule 5`, which the app calls Custom Mode 1 to 5. With Auto on, the lamp changes schedule immediately. With Auto off, the choice is only remembered until you turn Auto on.
 - Using the light entity turns Auto off, as in the app. Turning Auto on again goes back to the chosen schedule.
 - If Auto is turned off while the schedule is at 0%, the lamp stays off.
 
-With Auto on, the lamp does not report its real level, only the last one set by hand. The lamp fades gradually from one schedule point to the next. The light entity therefore shows a level calculated from the schedule and Home Assistant's clock, updated about every 30 seconds. It assumes an even fade, so it can differ slightly from the real output. After the last point of the day, it shows that point's level until the first point of the next day; a fade across midnight has not been checked on a lamp. For Light Cycle 1 and 2 the light is `unknown`, because those schedules cannot be read. The running schedule is read again about every 15 minutes, so changes made in the app show up with a delay.
+With Auto on, the lamp does not report its real level, only the last one set by hand. The lamp fades gradually from one schedule step to the next. The light entity therefore shows a level calculated from the schedule and Home Assistant's clock, updated about every 30 seconds. It assumes an even fade, so it can differ slightly from the real output. After the last step of the day, it shows that step's level until the first step of the next day; a fade across midnight has not been checked on a lamp. For Light Cycle 1 and 2 the light is `unknown`, because those schedules cannot be read. The running schedule is read again about every 15 minutes, so changes made in the app show up with a delay.
 
 While Auto is on, the status is refreshed about every 30 seconds in persistent mode. Temporary mode uses its own polling option; without polling, changes made outside Home Assistant are not noticed.
 
 ### Editing a schedule
 
-Go to Settings > Devices & Services > Arcadia LumenIZE > Configure > Edit schedule and pick a custom mode. The schedule is read from the lamp and shown as a list of points. Select a point to change it with a time picker and a 0-100% slider, or add and delete points in any order. **Review** then shows the points sorted by time, and **Write to lamp** saves them. If you change anything during the review, the sorted list is shown again first. Nothing changes on the lamp before you select **Write to lamp**.
+Go to Settings > Devices & Services > Arcadia LumenIZE > Configure > Schedules. All custom schedules are read from the lamp first, which takes a moment, and the list shows how many steps each one holds or that it is empty. Pick one and choose **Edit** to see its steps. Select a step to change it with a time picker and a 0-100% slider, or add and delete steps in any order. **Review** then shows the current schedule and the new steps sorted by time. **Write to lamp** saves them, **Change steps** goes back to the form, and **Cancel** returns to the list of schedules. Nothing changes on the lamp before you select **Write to lamp**.
 
-A schedule has 1 to 48 points with different times and repeats every day. The lamp has no separate schedules for weekdays. Light Cycle 1 and 2 are built in and cannot be read or edited.
+Each step is a time and a brightness. A schedule has 1 to 48 steps with different times and repeats every day. The lamp has no separate schedules for weekdays. Light Cycle 1 and 2 are built in and cannot be read or edited.
 
-Saving replaces the schedule on the lamp. The integration then reads it back to check it, and puts back the earlier Auto, level and mode, because writing a schedule makes the lamp switch to it. If the lamp was under manual control in a built-in cycle, it is left in `Custom Mode 1` at the same level.
+Saving replaces the schedule on the lamp. The integration then reads it back to check it, and puts back the earlier Auto, level and mode, because writing a schedule makes the lamp switch to it. If the lamp was under manual control in a built-in cycle, it is left in `Custom Schedule 1` at the same level.
+
+### Copying and clearing schedules
+
+Picking a custom schedule under Configure > Schedules also offers:
+
+- **Copy** remembers the schedule and returns to the list. Nothing is sent to the lamp. Each lamp has its own copy, which is kept until Home Assistant restarts.
+- **Paste the copied schedule** shows the current and the new steps, and replaces the schedule once you confirm.
+- **Clear** removes all steps once you confirm. Home Assistant keeps no backup. The schedule that is running or chosen in the `Schedule` picker cannot be cleared; choose another one first.
+
+**Cancel** returns to the list without changing anything. After Paste and Clear, the list of schedules opens again with the result. Copy and Clear are not offered for an empty schedule. Pasting and clearing are confirmed on one Pro T5.
 
 ### Actions
 
-`arcadia_lumenize.get_schedule` returns the points of a custom mode. `arcadia_lumenize.set_schedule` replaces them and returns the previous points as a backup. Only administrators can use `set_schedule` directly; automations can always use it:
+`arcadia_lumenize.get_schedule` returns the steps of a custom schedule as `points`. `arcadia_lumenize.set_schedule` replaces them and returns the previous steps as a backup. Only administrators can use `set_schedule` directly; automations can always use it:
 
 ```yaml
 action: arcadia_lumenize.set_schedule
 data:
   config_entry_id: YOUR_ENTRY_ID
-  mode: Custom Mode 1
+  mode: Custom Schedule 1
   points:
     - time: "08:00"
       percent: 50
@@ -147,7 +157,7 @@ data:
 response_variable: result
 ```
 
-Keep the quotes around the times. Choosing the lamp in the visual editor fills in the entry ID. `result.previous_points` can be sent back as `points` to undo the change. A point whose level does not match any percentage in the app is returned with a raw `level` instead of `percent`, so that a backup stays exact.
+Keep the quotes around the times. Choosing the lamp in the visual editor fills in the entry ID. `mode` also accepts the names from the app, such as `Custom Mode 1`. `result.previous_points` can be sent back as `points` to undo the change. A step whose level does not match any percentage in the app is returned with a raw `level` instead of `percent`, so that a backup stays exact.
 
 ### Percentages in schedules and on the light
 
@@ -159,7 +169,7 @@ Schedule percentages use the same scale as the app: 0% is off, and 1-100% is sen
 | 50% | 72 | 50 |
 | 100% | 100 | 100 |
 
-When Auto reaches a point set to 50%, the light entity therefore shows about 72%. The light entity keeps its scale on purpose, because changing it would raise the UVB output of existing automations. Some neighbouring percentages give the same level, so a schedule can read back as 1% different.
+When Auto reaches a step set to 50%, the light entity therefore shows about 72%. The light entity keeps its scale on purpose, because changing it would raise the UVB output of existing automations. Some neighbouring percentages give the same level, so a schedule can read back as 1% different.
 
 ### Lamp clock
 
@@ -170,11 +180,11 @@ The lamp clock is set to Home Assistant's local time after each login, when the 
 > The lock command comes from [bini74/lumenize](https://github.com/bini74/lumenize). The command for setting a password comes from the LumenIZE Android app 1.1.4. Locking, unlocking and setting a password are confirmed on one Pro T5.
 
 - The **Password lock** switch does the same as a quick tap on the padlock in the app. On means the lamp asks for its password. The password itself does not change.
-- **Configure > Change the password on the lamp** does the same as holding the padlock: it sets a new four-digit password on the lamp. As in the app, the lock must be on. Home Assistant saves the password once the lamp has accepted it.
+- **New password** under **Configure > Password** does the same as holding the padlock: it sets a new four-digit password on the lamp. As in the app, the lock must be on. Home Assistant saves the password once the lamp has accepted it.
 
 The lock only affects other phones and apps. Home Assistant logs in with the saved password, so everyone who can use the lamp there can still control it. The switch shows what the lamp reported at the last login. It is unknown for lamps that do not answer a login, and a change made in the app shows up after the next connection.
 
-After each command, Home Assistant disconnects and logs in again to check the result, so it takes a few seconds or longer. The lamp will not be locked if it refuses the saved password, because that would shut Home Assistant out. If a new password cannot be confirmed, the lamp may hold either the old or the new one, and Home Assistant keeps the old one. If it can no longer log in, enter the new password under **Configure > Connection and saved password**.
+After each command, Home Assistant disconnects and logs in again to check the result, so it takes a few seconds or longer. The lamp will not be locked if it refuses the saved password, because that would shut Home Assistant out. If a new password cannot be confirmed, the lamp may hold either the old or the new one, and Home Assistant keeps the old one. If it can no longer log in, enter the new password as the current one under **Configure > Password**.
 
 ## Supported Devices
 

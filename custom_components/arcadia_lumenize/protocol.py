@@ -88,14 +88,15 @@ def parse_status_mode(data: bytearray) -> int | None:
 # --- Auto, clock and schedules ---------------------------------------------
 # Packet layout: https://github.com/bini74/lumenize
 
+# The app calls the custom schedules "Custom Mode 1" to "Custom Mode 5".
 MODE_NAMES = (
     "Light Cycle 1",
     "Light Cycle 2",
-    "Custom Mode 1",
-    "Custom Mode 2",
-    "Custom Mode 3",
-    "Custom Mode 4",
-    "Custom Mode 5",
+    "Custom Schedule 1",
+    "Custom Schedule 2",
+    "Custom Schedule 3",
+    "Custom Schedule 4",
+    "Custom Schedule 5",
 )
 # Only the custom modes hold a schedule that can be read or written.
 CUSTOM_MODE_NAMES = MODE_NAMES[DEFAULT_MANUAL_MODE:]
@@ -153,9 +154,9 @@ def level_to_percent(level: int) -> int | None:
 
 
 def mode_from_name(name: str) -> int:
-    """Return the mode number for one of the app's mode names."""
+    """Return the mode number for a schedule name, or for its name in the app."""
     try:
-        return MODE_NAMES.index(name)
+        return MODE_NAMES.index(str(name).replace("Custom Mode ", "Custom Schedule "))
     except ValueError:
         raise ScheduleError("mode_unknown", mode=str(name)) from None
 
@@ -234,9 +235,12 @@ def parse_schedule_reply(data: bytes | bytearray) -> list[SchedulePoint]:
 
 
 def schedule_write_packet(mode: int, points: Sequence[SchedulePoint]) -> bytes:
-    """Return the 152-byte packet that replaces a custom schedule."""
+    """Return the 152-byte packet that replaces a custom schedule.
+
+    Without points, it asks the lamp to clear the schedule.
+    """
     check_custom_mode(mode)
-    points = validate_points(points)
+    points = validate_points(points) if points else []
     packet = bytearray(SCHEDULE_PACKET_LENGTH)
     packet[0:4] = bytes([0x03, 0xF1, mode, len(points)])
     for index, point in enumerate(points):

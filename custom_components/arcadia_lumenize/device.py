@@ -31,6 +31,7 @@ from .protocol import (
     level_to_percent,
     parse_status,
     percent_to_level,
+    validate_points,
 )
 from .transport import ArcadiaBleTransport
 
@@ -334,8 +335,19 @@ class ArcadiaBleDevice:
         """Replace the schedule of a custom mode and return the previous one."""
         check_custom_mode(mode)
         return await self._transport.async_write_schedule(
-            mode, points, _describe_points
+            mode, validate_points(points), _describe_points
         )
+
+    async def async_clear_schedule(self, mode: int) -> list[SchedulePoint]:
+        """Remove all points of a custom mode and return the previous ones.
+
+        The schedule Auto uses, now or once it is turned on, is never cleared.
+        The transport checks the running one again with a fresh status.
+        """
+        check_custom_mode(mode)
+        if mode == self._schedule_mode:
+            raise ArcadiaError("schedule_in_use")
+        return await self._transport.async_write_schedule(mode, [], _describe_points)
 
     async def async_set_lock(self, enabled: bool) -> None:
         """Turn the lamp's password protection on or off."""

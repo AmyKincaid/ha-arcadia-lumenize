@@ -7,15 +7,15 @@ get_schedule:
           integration: arcadia_lumenize
     mode: &mode
       required: true
-      example: Custom Mode 1
+      example: Custom Schedule 1
       selector:
         select:
           options:
-            - Custom Mode 1
-            - Custom Mode 2
-            - Custom Mode 3
-            - Custom Mode 4
-            - Custom Mode 5
+            - Custom Schedule 1
+            - Custom Schedule 2
+            - Custom Schedule 3
+            - Custom Schedule 4
+            - Custom Schedule 5
 
 set_schedule:
   fields:

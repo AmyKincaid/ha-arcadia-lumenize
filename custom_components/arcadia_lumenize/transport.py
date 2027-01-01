@@ -277,6 +277,7 @@ class ArcadiaBleTransport:
     ) -> list[SchedulePoint]:
         """Replace a custom schedule and return the previous one.
 
+        An empty list clears it, unless the lamp is running that schedule.
         Writing activates the edited mode, so the earlier Auto, level and mode
         are put back afterwards, even when the write could not be confirmed.
         """
@@ -287,6 +288,8 @@ class ArcadiaBleTransport:
                 before = await self._query_status(client)
                 if before.mode is None:
                     raise ArcadiaError("no_status")
+                if not points and before.auto and before.mode == mode:
+                    raise ArcadiaError("schedule_in_use")
                 previous = await self._read_schedule(client, mode)
                 # Unknown until the lamp has returned the new schedule.
                 del self._schedules[mode]

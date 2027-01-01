@@ -12,7 +12,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import DOMAIN
 from .device import ArcadiaBleDevice
-from .protocol import MODE_NAMES
+from .protocol import MODE_NAMES, ScheduleError, mode_from_name
 
 
 async def async_setup_entry(
@@ -32,7 +32,7 @@ class ArcadiaBLEScheduleSelect(RestoreEntity, SelectEntity):
     _attr_should_poll = False
     _attr_translation_key = "schedule"
     _attr_icon = "mdi:chart-bell-curve"
-    # The names from the app, which are the same in every language.
+    # These names are the same in every language.
     _attr_options = list(MODE_NAMES)
 
     def __init__(self, device: ArcadiaBleDevice, device_name: str) -> None:
@@ -62,8 +62,11 @@ class ArcadiaBLEScheduleSelect(RestoreEntity, SelectEntity):
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         last_state = await self.async_get_last_state()
-        if last_state is not None and last_state.state in MODE_NAMES:
-            self._device.restore_schedule_mode(MODE_NAMES.index(last_state.state))
+        if last_state is not None:
+            try:
+                self._device.restore_schedule_mode(mode_from_name(last_state.state))
+            except ScheduleError:
+                pass  # unknown or unavailable
         self._device.register_callback(self._device_update)
 
     async def async_will_remove_from_hass(self) -> None:
