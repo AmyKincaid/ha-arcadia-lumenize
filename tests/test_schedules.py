@@ -52,6 +52,7 @@ def make(monkeypatch):
 
     async def _make(lamp=None, connect=True, **kwargs):
         lamp = lamp or FakeLamp()
+        kwargs.setdefault("lamp_type", const.LAMP_TYPE_PRO_T5)
         device = device_module.ArcadiaBleDevice(FakeHass(), "AA:BB:CC:11:22:33", **kwargs)
         device._transport._clock = lambda: NOW
 
@@ -113,13 +114,21 @@ def test_percent_scale_matches_app():
         89, 89, 90, 90, 91, 91, 92, 92, 93, 93, 94, 95, 95, 96, 96, 97, 97, 98, 98, 99,
         100,
     ]
-    assert [protocol.percent_to_level(pct) for pct in range(101)] == app
+    lamp_type = const.LAMP_TYPE_PRO_T5
+    assert [protocol.percent_to_level(pct, lamp_type) for pct in range(101)] == app
     for level in range(101):
-        pct = protocol.level_to_percent(level)
+        pct = protocol.level_to_percent(level, lamp_type)
         assert (pct is None) == (level not in app)
         assert pct is None or app[pct] == level
     for pct in range(0, 101, 10):
-        assert protocol.level_to_percent(app[pct]) == pct
+        assert protocol.level_to_percent(app[pct], lamp_type) == pct
+
+
+def test_led_bar_percent_scale_is_direct():
+    lamp_type = const.LAMP_TYPE_LED_BAR
+    for level in range(101):
+        assert protocol.percent_to_level(level, lamp_type) == level
+        assert protocol.level_to_percent(level, lamp_type) == level
 
 
 def test_schedule_reply():
@@ -168,24 +177,40 @@ def test_schedule_reply():
 )
 def test_invalid_action_points(items, key):
     with pytest.raises(protocol.ScheduleError) as error:
-        protocol.points_from_dicts(items)
+        protocol.points_from_dicts(items, const.LAMP_TYPE_PRO_T5)
     assert error.value.key == key
 
 
 def test_action_backup_restores_every_level():
     points = [Point(i // 60, i % 60, i) for i in range(48)]
-    assert protocol.points_from_dicts(protocol.points_to_dicts(points)) == points
+    lamp_type = const.LAMP_TYPE_PRO_T5
+    assert protocol.points_from_dicts(
+        protocol.points_to_dicts(points, lamp_type), lamp_type
+    ) == points
     with pytest.raises(protocol.ScheduleError):
-        protocol.points_to_form([Point(8, 0, 30)])
+        protocol.points_to_form([Point(8, 0, 30)], lamp_type)
 
 
 def test_form_round_trip():
     points = [Point(8, 5, 72), Point(20, 0, 0)]
-    form = protocol.points_to_form(points)
+    lamp_type = const.LAMP_TYPE_PRO_T5
+    form = protocol.points_to_form(points, lamp_type)
     assert form == [{"time": "08:05:00", "percent": 50}, {"time": "20:00:00", "percent": 0}]
     # Sliders can return 50.0, and new points are added at the end.
     form[0]["percent"] = 50.0
-    assert protocol.points_from_dicts(form[::-1]) == points
+    assert protocol.points_from_dicts(form[::-1], lamp_type) == points
+
+
+def test_led_bar_form_can_read_and_write_low_levels():
+    lamp_type = const.LAMP_TYPE_LED_BAR
+    points = [Point(0, 0, 8), Point(12, 0, 49), Point(20, 0, 0)]
+    form = protocol.points_to_form(points, lamp_type)
+    assert form == [
+        {"time": "00:00:00", "percent": 8},
+        {"time": "12:00:00", "percent": 49},
+        {"time": "20:00:00", "percent": 0},
+    ]
+    assert protocol.points_from_dicts(form, lamp_type) == points
 
 
 # --- Status, Auto and the picker ---------------------------------------------
@@ -350,6 +375,22 @@ async def test_auto_on_and_off(make):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "lamp_type,expected",
+    [(const.LAMP_TYPE_LED_BAR, 1), (const.LAMP_TYPE_PRO_T5, 45)],
+)
+async def test_auto_off_level_uses_lamp_minimum(make, lamp_type, expected):
+    lamp = FakeLamp()
+    lamp.auto = True
+    lamp.schedules[2] = [(0, 0, 0)]
+    device, _ = await make(lamp, lamp_type=lamp_type)
+    device._lamp_brightness = 1
+    device._follow_schedule()
+    assert device.is_on is False
+    assert device.brightness_pct == expected
+
+
+@pytest.mark.asyncio
 async def test_auto_shows_what_the_lamp_reports(make):
     device, lamp = await make()
     lamp.ignore_status_writes = True
@@ -417,6 +458,44 @@ async def test_auto_waits_for_a_choice_in_progress(make, auto):
     await asyncio.gather(device.async_choose_schedule(5), device.async_set_auto(True))
     assert (lamp.auto, lamp.mode) == (True, 5)
     assert device.schedule_mode == 5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("auto", [False, True])
+async def test_auto_uses_schedule_selected_by_queued_command(make, monkeypatch, auto):
+    lamp = FakeLamp()
+    lamp.auto = auto
+    device, _ = await make(lamp)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    query_status = device._transport._query_status
+
+    async def blocked_query(client):
+        if not entered.is_set():
+            entered.set()
+            await release.wait()
+        return await query_status(client)
+
+    monkeypatch.setattr(device._transport, "_query_status", blocked_query)
+    select = asyncio.create_task(device.async_choose_schedule(5))
+    await entered.wait()
+    enable = asyncio.create_task(device.async_set_auto(True))
+    await asyncio.sleep(0)
+    release.set()
+    await asyncio.gather(select, enable)
+    assert (lamp.auto, lamp.mode, device.schedule_mode) == (True, 5, 5)
+
+
+@pytest.mark.asyncio
+async def test_failed_schedule_choice_is_not_remembered(make):
+    lamp = FakeLamp()
+    lamp.auto = True
+    device, _ = await make(lamp)
+    lamp.ignore_status_writes = True
+    with pytest.raises(errors.ArcadiaError) as error:
+        await device.async_choose_schedule(5)
+    assert error.value.translation_key == "change_not_confirmed"
+    assert (lamp.mode, device.schedule_mode) == (2, 2)
 
 
 @pytest.mark.asyncio
@@ -547,15 +626,22 @@ async def test_full_schedule(make):
 
 
 @pytest.mark.asyncio
-async def test_failed_write_still_restores_state(make):
+@pytest.mark.parametrize(
+    "lamp_type,previous",
+    [
+        (const.LAMP_TYPE_LED_BAR, "08:00=72, 20:00=0"),
+        (const.LAMP_TYPE_PRO_T5, "08:00=50, 20:00=0"),
+    ],
+)
+async def test_failed_write_still_restores_state(make, lamp_type, previous):
     lamp = FakeLamp()
     lamp.auto, lamp.level, lamp.mode = True, 60, 1
     lamp.ignore_schedule_writes = True
-    device, _ = await make(lamp)
+    device, _ = await make(lamp, lamp_type=lamp_type)
     with pytest.raises(errors.ArcadiaError) as error:
         await device.async_set_schedule(5, NEW)
     assert error.value.translation_key == "schedule_mismatch"
-    assert error.value.translation_placeholders == {"previous": "08:00=50, 20:00=0"}
+    assert error.value.translation_placeholders == {"previous": previous}
     assert state(lamp) == (True, 60, 1)
 
 
@@ -609,6 +695,43 @@ async def test_reload_and_lost_link_during_a_write_still_restores_state(make, co
     assert error.value.translation_key == "lamp_unreachable"
     assert state(lamp) == (False, 40, 3)
     assert not lamp.is_connected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("connection_mode", ["persistent", "temporary"])
+async def test_reload_and_link_loss_allow_only_restore(make, monkeypatch, connection_mode):
+    lamp = FakeLamp()
+    lamp.auto, lamp.level, lamp.mode = False, 40, 3
+    lamp.drop_link_after_schedule_write = True
+    device, _ = await make(lamp, connection_mode=connection_mode)
+    sent = asyncio.Event()
+    release = asyncio.Event()
+    write_packet = lamp.write_gatt_char
+
+    async def pause_after_write(characteristic, packet, response=False):
+        await write_packet(characteristic, packet, response=response)
+        if packet[:2] == b"\x03\xf1":
+            sent.set()
+            await release.wait()
+
+    monkeypatch.setattr(lamp, "write_gatt_char", pause_after_write)
+    write = asyncio.create_task(device.async_set_schedule(5, NEW))
+    await sent.wait()
+    stop = asyncio.create_task(device._transport.async_stop())
+    while not device._transport._stopping:
+        await asyncio.sleep(0)
+    new_command = asyncio.create_task(device.async_set_auto(True))
+    release.set()
+    with pytest.raises(errors.ArcadiaError) as error:
+        await write
+    assert error.value.translation_key == "schedule_not_confirmed"
+    await stop
+    with pytest.raises(errors.ArcadiaError) as error:
+        await new_command
+    assert error.value.translation_key == "lamp_unreachable"
+    assert state(lamp) == (False, 40, 3)
+    assert not lamp.is_connected
+    assert device._transport._idle_task is None
 
 
 @pytest.mark.asyncio
@@ -735,10 +858,14 @@ def call(device, **data):
 
 
 @pytest.mark.asyncio
-async def test_actions(make):
-    device, lamp = await make()
-    old = [{"time": "08:00", "percent": 50}, {"time": "20:00", "percent": 0}]
-    new = [{"time": "07:00", "percent": 1}]
+@pytest.mark.parametrize(
+    "lamp_type,old_percent,new_level",
+    [(const.LAMP_TYPE_LED_BAR, 72, 8), (const.LAMP_TYPE_PRO_T5, 50, 49)],
+)
+async def test_actions(make, lamp_type, old_percent, new_level):
+    device, lamp = await make(lamp_type=lamp_type)
+    old = [{"time": "08:00", "percent": old_percent}, {"time": "20:00", "percent": 0}]
+    new = [{"time": "07:00", "percent": 8}]
     assert await services.async_get_schedule(call(device, mode="Custom Schedule 2")) == {
         "mode": "Custom Schedule 2",
         "points": old,
@@ -746,7 +873,24 @@ async def test_actions(make):
     assert await services.async_set_schedule(
         call(device, mode="Custom Schedule 2", points=new)
     ) == {"mode": "Custom Schedule 2", "points": new, "previous_points": old}
-    assert lamp.schedules[3] == [(7, 0, 45)]
+    assert lamp.schedules[3] == [(7, 0, new_level)]
+    assert await services.async_set_schedule(
+        call(device, mode="Custom Schedule 2", points=old)
+    ) == {"mode": "Custom Schedule 2", "points": old, "previous_points": new}
+    assert lamp.schedules[3] == [(8, 0, 72), (20, 0, 0)]
+
+
+@pytest.mark.asyncio
+async def test_lamp_type_change_updates_schedule_scaling(make):
+    device, lamp = await make(lamp_type=const.LAMP_TYPE_PRO_T5)
+    request = call(device, mode="Custom Schedule 2")
+    assert (await services.async_get_schedule(request))["points"][0]["percent"] == 50
+    device.set_lamp_type(const.LAMP_TYPE_LED_BAR)
+    assert (await services.async_get_schedule(request))["points"][0]["percent"] == 72
+    await services.async_set_schedule(
+        call(device, mode="Custom Schedule 2", points=[{"time": "08:00", "percent": 8}])
+    )
+    assert lamp.schedules[3] == [(8, 0, 8)]
 
 
 @pytest.mark.asyncio

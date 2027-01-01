@@ -6,6 +6,8 @@ from datetime import datetime
 import re
 from typing import Any, NamedTuple
 
+from .const import LAMP_TYPE_LED_BAR, LAMP_TYPE_PRO_T5
+
 SERVICE_UUID = "0000fff0-0000-1000-8000-00805f9b34fb"
 CHAR_UUID = "0000fff2-0000-1000-8000-00805f9b34fb"
 NOTIFY_CHAR_UUID = "0000fff1-0000-1000-8000-00805f9b34fb"
@@ -137,17 +139,27 @@ class SchedulePoint(NamedTuple):
         return f"{self.hour:02d}:{self.minute:02d}"
 
 
-def percent_to_level(percent: int) -> int:
+def percent_to_level(percent: int, lamp_type: str) -> int:
     """Convert a percentage as shown in the app to the level sent to the lamp."""
-    return 0 if percent == 0 else (4500 + 55 * percent) // 100
+    if lamp_type == LAMP_TYPE_LED_BAR:
+        return percent
+    if lamp_type == LAMP_TYPE_PRO_T5:
+        return 0 if percent == 0 else (4500 + 55 * percent) // 100
+    raise ValueError(f"Unknown lamp type: {lamp_type}")
 
 
-def level_to_percent(level: int) -> int | None:
+def level_to_percent(level: int, lamp_type: str) -> int | None:
     """Return a percentage that gives exactly this level, or None.
 
     Two percentages can share a level. Round numbers win, so 50% stays 50%.
     """
-    matches = [pct for pct in range(101) if percent_to_level(pct) == level]
+    if lamp_type == LAMP_TYPE_LED_BAR:
+        return level
+    if lamp_type != LAMP_TYPE_PRO_T5:
+        raise ValueError(f"Unknown lamp type: {lamp_type}")
+    matches = [
+        pct for pct in range(101) if percent_to_level(pct, lamp_type) == level
+    ]
     if not matches:
         return None
     return min(matches, key=lambda pct: (pct % 10 != 0, pct % 5 != 0, pct))
@@ -310,7 +322,7 @@ def _parse_whole_number(value: Any) -> int:
     return int(value)
 
 
-def points_from_dicts(items: Any) -> list[SchedulePoint]:
+def points_from_dicts(items: Any, lamp_type: str) -> list[SchedulePoint]:
     """Parse points given to an action, as returned by points_to_dicts."""
     if not isinstance(items, list):
         raise ScheduleError("schedule_bad_line", value=str(items))
@@ -322,7 +334,7 @@ def points_from_dicts(items: Any) -> list[SchedulePoint]:
         ):
             raise ScheduleError("schedule_bad_line", value=str(item))
         level = (
-            percent_to_level(_parse_whole_number(item["percent"]))
+            percent_to_level(_parse_whole_number(item["percent"]), lamp_type)
             if "percent" in item
             else _parse_whole_number(item["level"])
         )
@@ -330,23 +342,27 @@ def points_from_dicts(items: Any) -> list[SchedulePoint]:
     return validate_points(points)
 
 
-def points_to_dicts(points: Iterable[SchedulePoint]) -> list[dict[str, Any]]:
+def points_to_dicts(
+    points: Iterable[SchedulePoint], lamp_type: str
+) -> list[dict[str, Any]]:
     """Return points so that sending them back restores the same levels.
 
     A level the app's percentages cannot express is returned as the raw level.
     """
     result: list[dict[str, Any]] = []
     for point in points:
-        percent = level_to_percent(point.level)
+        percent = level_to_percent(point.level, lamp_type)
         value = {"level": point.level} if percent is None else {"percent": percent}
         result.append({"time": point.time, **value})
     return result
 
-def points_to_form(points: Iterable[SchedulePoint]) -> list[dict[str, Any]]:
+def points_to_form(
+    points: Iterable[SchedulePoint], lamp_type: str
+) -> list[dict[str, Any]]:
     """Return points for the form, which can only show whole percentages."""
     result = []
     for point in points:
-        percent = level_to_percent(point.level)
+        percent = level_to_percent(point.level, lamp_type)
         if percent is None:
             raise ScheduleError("schedule_unknown_level", value=point.time)
         # The time selector works with seconds.

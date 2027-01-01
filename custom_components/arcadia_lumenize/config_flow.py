@@ -388,23 +388,23 @@ def _steps_table(steps: list[tuple[str, str]]) -> str:
     )
 
 
-def _points_table(points: list[SchedulePoint], empty: str) -> str:
+def _points_table(points: list[SchedulePoint], empty: str, lamp_type: str) -> str:
     """Return the points in time order, for a form description."""
     if not points:
         return empty
     steps = []
     for point in sorted(points):
-        percent = level_to_percent(point.level)
+        percent = level_to_percent(point.level, lamp_type)
         steps.append(
             (point.time, f"level {point.level}" if percent is None else f"{percent}%")
         )
     return _steps_table(steps)
 
 
-def _sort_form_points(items: list[dict]) -> list[dict]:
+def _sort_form_points(items: list[dict], lamp_type: str) -> list[dict]:
     """Check the points and sort them by time, keeping the entered percentages."""
-    points_from_dicts(items)
-    return sorted(items, key=lambda item: points_from_dicts([item])[0])
+    points_from_dicts(items, lamp_type)
+    return sorted(items, key=lambda item: points_from_dicts([item], lamp_type)[0])
 
 
 class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
@@ -545,7 +545,11 @@ class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
             menu_options=options,
             description_placeholders={
                 "mode": self._schedule_name,
-                "points": _points_table(points, (await self._contents_words())["empty"]),
+                "points": _points_table(
+                    points,
+                    (await self._contents_words())["empty"],
+                    self._device.lamp_type,
+                ),
             },
         )
 
@@ -576,7 +580,10 @@ class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
         return await self._ask(
             "paste_schedule",
             ["write_copy"],
-            {"copied": copied_name, "new_points": _points_table(points, "")},
+            {
+                "copied": copied_name,
+                "new_points": _points_table(points, "", self._device.lamp_type),
+            },
         )
 
     async def async_step_write_copy(
@@ -620,6 +627,7 @@ class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
                 "points": _points_table(
                     self._stored[self._schedule_name],
                     (await self._contents_words())["empty"],
+                    self._device.lamp_type,
                 ),
                 **placeholders,
             },
@@ -650,7 +658,7 @@ class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
         if user_input is None:
             try:
                 self._schedule_points = points_to_form(
-                    self._stored[self._schedule_name]
+                    self._stored[self._schedule_name], self._device.lamp_type
                 )
             except ScheduleError as exc:
                 return await self._show_schedule_list(exc)
@@ -658,7 +666,7 @@ class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
 
         points = user_input.get(CONF_POINTS, [])
         try:
-            self._schedule_points = _sort_form_points(points)
+            self._schedule_points = _sort_form_points(points, self._device.lamp_type)
         except ScheduleError as exc:
             return self._show_points(points, exc)
         return await self.async_step_review_schedule()
@@ -672,7 +680,10 @@ class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
         # from the level could show a slightly different one.
         points = _steps_table(
             [
-                (points_from_dicts([item])[0].time, f"{int(item['percent'])}%")
+                (
+                    points_from_dicts([item], self._device.lamp_type)[0].time,
+                    f"{int(item['percent'])}%",
+                )
                 for item in self._schedule_points
             ]
         )
@@ -695,7 +706,7 @@ class ArcadiaBLEOptionsFlow(config_entries.OptionsFlow):
         try:
             await self._device.async_set_schedule(
                 mode_from_name(self._schedule_name),
-                points_from_dicts(self._schedule_points),
+                points_from_dicts(self._schedule_points, self._device.lamp_type),
             )
         except (ArcadiaError, ScheduleError) as exc:
             return self._show_points(self._schedule_points, exc)

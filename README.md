@@ -55,7 +55,7 @@ If the device is not discovered automatically, enter the Bluetooth MAC address m
 
 ### Lamp type
 
-Choose LumenIZE LED Bar or LumenIZE Pro T5 UVB during setup or later under Configure > Settings. For discovered lamps, the type is preselected from the Bluetooth name (`Arcadia1` for the LED Bar, `Arcadia2` for the Pro T5) and can be changed. This only sets the model shown in Home Assistant.
+Choose LumenIZE LED Bar or LumenIZE Pro T5 UVB during setup or later under Configure > Settings. For discovered lamps, the type is preselected from the Bluetooth name (`Arcadia1` for the LED Bar, `Arcadia2` for the Pro T5) and can be changed. The type also determines how schedule percentages are converted, so check that it matches your lamp before editing a schedule.
 
 ### Lamp password
 
@@ -161,15 +161,16 @@ Keep the quotes around the times. Choosing the lamp in the visual editor fills i
 
 ### Percentages in schedules and on the light
 
-Schedule percentages use the same scale as the app: 0% is off, and 1-100% is sent to the lamp as 45-100. The light entity sends its percentage unchanged. The same number therefore means a different output:
+Schedule percentages use the scale for the selected lamp type in the LumenIZE 1.1.4 app. For the LED Bar, percentages are sent unchanged, like the light entity. For the Pro T5, 0% is off and 1-100% is sent as 45-100. The light entity still sends its percentage unchanged for both models:
 
-| Shown | Schedule sends | Light entity sends |
-| --- | --- | --- |
-| 1% | 45 | 1 |
-| 50% | 72 | 50 |
-| 100% | 100 | 100 |
+| Shown | LED Bar schedule sends | Pro T5 schedule sends | Light entity sends |
+| --- | --- | --- | --- |
+| 1% | 1 | 45 | 1 |
+| 8% | 8 | 49 | 8 |
+| 50% | 50 | 72 | 50 |
+| 100% | 100 | 100 | 100 |
 
-When Auto reaches a step set to 50%, the light entity therefore shows about 72%. The light entity keeps its scale on purpose, because changing it would raise the UVB output of existing automations. Some neighbouring percentages give the same level, so a schedule can read back as 1% different.
+For a Pro T5, when Auto reaches a point set to 50%, the light entity therefore shows about 72%. Its manual scale is unchanged so existing automations do not change the UVB output. Some neighbouring Pro T5 percentages give the same level, so a schedule can read back as 1% different. The configured type changes how existing points are interpreted, but does not rewrite a stored schedule.
 
 ### Lamp clock
 

@@ -241,6 +241,8 @@ class ArcadiaBleTransport:
     async def async_apply_status(
         self,
         build: Callable[[LampStatus], LampStatus | None],
+        *,
+        on_applied: Callable[[], None] | None = None,
     ) -> None:
         """Change Auto, level or mode, starting from a fresh status.
 
@@ -257,6 +259,8 @@ class ArcadiaBleTransport:
                     if not await self._apply_status(client, target):
                         raise ArcadiaError("change_not_confirmed")
                     await self._refresh_running_schedule(client)
+                if on_applied is not None:
+                    on_applied()
             finally:
                 self._mark_activity()
 
@@ -1266,7 +1270,7 @@ class ArcadiaBleTransport:
 
     def _mark_activity(self) -> None:
         self._last_command_at = monotonic()
-        if self._temporary_mode:
+        if self._temporary_mode and not self._stopping:
             self._schedule_idle_disconnect()
 
     def _handle_unexpected_disconnect_temporary(self) -> None:

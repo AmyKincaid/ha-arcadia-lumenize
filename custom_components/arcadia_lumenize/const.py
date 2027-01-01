@@ -32,7 +32,7 @@ MAX_STATUS_POLL_INTERVAL = 300
 
 
 def normalize_lamp_type(value: Any) -> str:
-    """Return a known lamp type. It is only used to label the device."""
+    """Return a known lamp type."""
     return value if value in LAMP_MODELS else DEFAULT_LAMP_TYPE
 
 

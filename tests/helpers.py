@@ -14,6 +14,13 @@ def preload_protocol():
     proto_name = "custom_components.arcadia_lumenize.protocol"
     if proto_name in sys.modules:
         return sys.modules[proto_name]
+    const_name = "custom_components.arcadia_lumenize.const"
+    if const_name not in sys.modules:
+        const_path = os.path.join(ROOT, "custom_components", "arcadia_lumenize", "const.py")
+        const_spec = importlib.util.spec_from_file_location(const_name, const_path)
+        const = importlib.util.module_from_spec(const_spec)
+        const_spec.loader.exec_module(const)
+        sys.modules[const_name] = const
     proto_path = os.path.join(ROOT, "custom_components", "arcadia_lumenize", "protocol.py")
     spec = importlib.util.spec_from_file_location(proto_name, proto_path)
     mod = importlib.util.module_from_spec(spec)

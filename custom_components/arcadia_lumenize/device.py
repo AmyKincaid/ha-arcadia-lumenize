@@ -43,11 +43,11 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _describe_points(points: list[SchedulePoint]) -> str:
+def _describe_points(points: list[SchedulePoint], lamp_type: str) -> str:
     """Return a schedule as one line, for error messages."""
     values = []
     for point in points:
-        percent = level_to_percent(point.level)
+        percent = level_to_percent(point.level, lamp_type)
         values.append(
             f"{point.time}=level {point.level}"
             if percent is None
@@ -133,7 +133,8 @@ class ArcadiaBleDevice:
             )
 
     def set_lamp_type(self, lamp_type: str) -> None:
-        """Set the lamp type, which only decides the model name shown."""
+        """Set the lamp type used for the model name and schedule scaling."""
+        self.lamp_type = lamp_type
         self.model = LAMP_MODELS[lamp_type]
 
     @property
@@ -353,11 +354,12 @@ class ArcadiaBleDevice:
         def build(current: LampStatus) -> LampStatus | None:
             return current._replace(mode=mode) if current.auto else None
 
-        await self._transport.async_apply_status(build)
-        # While Auto is on, the status reply has already updated the mode.
-        self._schedule_mode = mode
-        self._schedule_mode_chosen = True
-        self._notify_state_changed()
+        def remember_choice() -> None:
+            self._schedule_mode = mode
+            self._schedule_mode_chosen = True
+            self._notify_state_changed()
+
+        await self._transport.async_apply_status(build, on_applied=remember_choice)
 
     async def async_get_schedule(self, mode: int) -> list[SchedulePoint]:
         """Read the schedule of a custom mode from the lamp."""
@@ -370,7 +372,9 @@ class ArcadiaBleDevice:
         """Replace the schedule of a custom mode and return the previous one."""
         check_custom_mode(mode)
         return await self._transport.async_write_schedule(
-            mode, validate_points(points), _describe_points
+            mode,
+            validate_points(points),
+            lambda previous: _describe_points(previous, self.lamp_type),
         )
 
     async def async_clear_schedule(self, mode: int) -> list[SchedulePoint]:
@@ -382,7 +386,9 @@ class ArcadiaBleDevice:
         check_custom_mode(mode)
         if mode == self._schedule_mode:
             raise ArcadiaError("schedule_in_use")
-        return await self._transport.async_write_schedule(mode, [], _describe_points)
+        return await self._transport.async_write_schedule(
+            mode, [], lambda previous: _describe_points(previous, self.lamp_type)
+        )
 
     async def async_set_lock(self, enabled: bool) -> None:
         """Turn the lamp's password protection on or off."""
@@ -458,7 +464,9 @@ class ArcadiaBleDevice:
             self._lamp_brightness = level
         elif self._auto and level == 0:
             # A fade ends near 0. Do not turn on below the app's lowest level.
-            self._lamp_brightness = max(self._lamp_brightness, percent_to_level(1))
+            self._lamp_brightness = max(
+                self._lamp_brightness, percent_to_level(1, self.lamp_type)
+            )
 
     def _follow_schedule(self) -> None:
         """Show the level as the schedule fades, also without a connection."""

@@ -115,7 +115,7 @@ OLD=[{"time":"08:00","percent":50},{"time":"20:00","percent":0}]
 NEW=[{"time":"07:30","percent":100},{"time":"21:00","percent":0}]
 
 async def start(hass, **options):
-    e=MockConfigEntry(domain=D,data={"address":A,"name":"T5"},options={"connection_mode":"persistent","password":"5829",**options},unique_id=A)
+    e=MockConfigEntry(domain=D,data={"address":A,"name":"T5"},options={"connection_mode":"persistent","password":"5829","lamp_type":"pro_t5",**options},unique_id=A)
     e.add_to_hass(hass)
     assert await hass.config_entries.async_setup(e.entry_id)
     await hass.async_block_till_done(wait_background_tasks=False)
@@ -374,6 +374,43 @@ async def test_one_unreadable_schedule(hass, env):
     assert not f["errors"] and labels(f)[2]=="Custom Schedule 3" and labels(f)[4]=="Custom Schedule 5 (2 steps)"
     assert await hass.config_entries.async_unload(e.entry_id)
 
+async def test_led_bar_schedule_form_uses_direct_percentages(hass, env):
+    e=await start(hass,lamp_type="led_bar"); lamp=env[-1]
+    lamp.schedules[6]=[(0,0,8),(12,0,49)]
+    o=hass.config_entries.options
+    f=await o.async_init(e.entry_id)
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"edit_schedule"})
+    f=await o.async_configure(f["flow_id"],{"mode":"Custom Schedule 5"})
+    assert f["description_placeholders"]["points"]==table("00:00 8%","12:00 49%")
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"schedule_points"})
+    shown=next(k.description["suggested_value"] for k in f["data_schema"].schema)
+    assert shown==[{"time":"00:00:00","percent":8},{"time":"12:00:00","percent":49}]
+    points=[{"time":"00:00:00","percent":8},{"time":"12:00:00","percent":50}]
+    f=await o.async_configure(f["flow_id"],{"points":points})
+    assert f["step_id"]=="review_schedule" and f["description_placeholders"]["new_points"]==table("00:00 8%","12:00 50%")
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"write_schedule"})
+    assert f["type"]=="create_entry" and lamp.schedules[6]==[(0,0,8),(12,0,50)]
+    assert await hass.config_entries.async_unload(e.entry_id)
+
+async def test_led_bar_copy_paste_and_clear(hass, env):
+    e=await start(hass,lamp_type="led_bar"); lamp=env[-1]; o=hass.config_entries.options
+    lamp.schedules[4]=[(0,0,8),(12,0,49)]
+    f=await o.async_init(e.entry_id)
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"edit_schedule"})
+    f=await o.async_configure(f["flow_id"],{"mode":"Custom Schedule 3"})
+    assert f["description_placeholders"]["points"]==table("00:00 8%","12:00 49%")
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"copy_schedule"})
+    f=await o.async_configure(f["flow_id"],{"mode":"Custom Schedule 2"})
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"paste_schedule"})
+    assert f["description_placeholders"]["new_points"]==table("00:00 8%","12:00 49%")
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"write_copy"})
+    assert not f["errors"] and lamp.schedules[3]==[(0,0,8),(12,0,49)]
+    f=await o.async_configure(f["flow_id"],{"mode":"Custom Schedule 2"})
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"clear_schedule"})
+    f=await o.async_configure(f["flow_id"],{"next_step_id":"clear_confirmed"})
+    assert not f["errors"] and lamp.schedules[3]==[]
+    assert await hass.config_entries.async_unload(e.entry_id)
+
 async def test_form_shows_rejected_password(hass, env):
     e=await start(hass,password="1111")
     o=hass.config_entries.options
@@ -474,8 +511,11 @@ async def test_settings_that_do_not_reload(hass, env):
         f=await o.async_configure(f["flow_id"],{"lamp_type":"pro_t5","connection_mode":"temporary","status_polling":True,"status_poll_interval":30,**data})
         assert f["type"]=="create_entry"
         await hass.async_block_till_done(wait_background_tasks=False); await asyncio.sleep(.1)
-    before=model(); await settings()
-    assert model()==device.model!=before
+    before=model()
+    get=lambda: hass.services.async_call(D,"get_schedule",{"config_entry_id":e.entry_id,"mode":"Custom Schedule 2"},blocking=True,return_response=True)
+    assert (await get())["points"][0]["percent"]==72
+    await settings()
+    assert model()==device.model!=before and (await get())["points"][0]["percent"]==50
     first=device._status_poll_coordinator
     await settings(status_poll_interval=45)
     poll=device._status_poll_coordinator

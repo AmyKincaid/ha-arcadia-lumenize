@@ -69,7 +69,10 @@ async def async_get_schedule(call: ServiceCall) -> ServiceResponse:
     except ScheduleError as exc:
         raise validation_error(exc) from exc
     points = await device.async_get_schedule(mode)
-    return {"mode": call.data[ATTR_MODE], "points": points_to_dicts(points)}
+    return {
+        "mode": call.data[ATTR_MODE],
+        "points": points_to_dicts(points, device.lamp_type),
+    }
 
 
 async def async_set_schedule(call: ServiceCall) -> ServiceResponse:
@@ -78,14 +81,14 @@ async def async_set_schedule(call: ServiceCall) -> ServiceResponse:
     try:
         device = _get_device(call.hass, call)
         mode = _get_mode(call)
-        points = points_from_dicts(call.data[ATTR_POINTS])
+        points = points_from_dicts(call.data[ATTR_POINTS], device.lamp_type)
     except ScheduleError as exc:
         raise validation_error(exc) from exc
     previous = await device.async_set_schedule(mode, points)
     return {
         "mode": call.data[ATTR_MODE],
-        "points": points_to_dicts(points),
-        "previous_points": points_to_dicts(previous),
+        "points": points_to_dicts(points, device.lamp_type),
+        "previous_points": points_to_dicts(previous, device.lamp_type),
     }
 
 
