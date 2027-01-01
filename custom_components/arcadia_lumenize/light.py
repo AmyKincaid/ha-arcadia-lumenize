@@ -103,15 +103,12 @@ class ArcadiaBLELight(RestoreEntity, LightEntity):
             brightness_pct = self._device.brightness_pct or 100
 
         if await self._device.async_turn_on(brightness_pct):
-            self._attr_is_on = True
-            self._attr_brightness = self._device.brightness
-            self.async_write_ha_state()
+            self._device_update()
         else:
             _LOGGER.error("Turn-on command failed for %s", self._device.address)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         if await self._device.async_turn_off():
-            self._attr_is_on = False
-            self.async_write_ha_state()
+            self._device_update()
         else:
             _LOGGER.error("Turn-off command failed for %s", self._device.address)
